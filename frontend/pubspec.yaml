@@ -1,0 +1,61 @@
+name: facelinkai
+description: FaceLinkAI - Privacy-first face-matching photo sharing. Photos encrypted on-device.
+publish_to: 'none'
+version: 2.0.0+2
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Networking
+  http: ^1.2.2
+  http_parser: ^4.0.2
+
+  # State & Storage
+  provider: ^6.1.2
+  flutter_secure_storage: ^9.2.2
+
+  # Media
+  image_picker: ^1.1.2
+  cached_network_image: ^3.4.1
+  image: ^4.2.0                      # Image processing for face alignment (crop/warp to 112x112)
+
+  # ── On-device face recognition ────────────────────────────────────────────
+  google_mlkit_face_detection: ^0.11.0  # Multi-pose face detector (no model bundling needed)
+  flutter_onnxruntime: ^1.3.0           # Run ArcFace MobileFaceNet ONNX on-device
+
+  # ── Client-side encryption ────────────────────────────────────────────────
+  cryptography: ^2.7.0                  # AES-256-GCM authenticated encryption
+  cryptography_flutter: ^2.3.1          # Platform-native AES-GCM (Android Keystore / Apple CryptoKit)
+
+  # Nearby Connections (Android-only, guarded by platform check)
+
+  # Premium UI
+  google_fonts: ^6.2.1
+  flutter_animate: ^4.5.0
+
+  # Permissions
+  permission_handler: ^11.3.1
+
+  # Sharing & QR
+  share_plus: ^10.1.4
+  qr_flutter: ^4.1.0
+  mobile_scanner: ^5.1.0               # Camera QR scanning for room key exchange
+  nearby_service: ^0.2.1
+  gal: ^2.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    # ArcFace MobileFaceNet ONNX model (512-dim, on-device face embedding)
+    # Download script: scripts/download_models.py
+    - assets/models/w600k_mbf.onnx

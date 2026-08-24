@@ -1,0 +1,23 @@
+# Environment files with secrets - never commit these
+backend/.env
+.env
+
+# Python
+backend/venv/
+backend/__pycache__/
+backend/**/__pycache__/
+*.pyc
+
+# Flutter & Android
+frontend/build/
+frontend/.dart_tool/
+frontend/.flutter-plugins
+frontend/.flutter-plugins-dependencies
+frontend/android/local.properties
+frontend/android/.gradle/
+frontend/android/build/
+frontend/android/app/build/
+
+# OS files
+.DS_Store
+Thumbs.db
