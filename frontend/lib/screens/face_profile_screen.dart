@@ -3,10 +3,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import '../services/api_client.dart';
 import '../theme/app_theme.dart';
+import 'guided_enrollment_screen.dart';
 
 class FaceProfileScreen extends StatefulWidget {
   const FaceProfileScreen({super.key});
@@ -78,161 +78,22 @@ class _FaceProfileScreenState extends State<FaceProfileScreen>
     }
   }
 
-  // ── Guided Face ID Camera Capture Flow (3 Angles) ─────────────────────────
+  // ── Guided Face ID Camera Capture Flow ───────────────────────────────────────
 
   Future<void> _startGuidedFaceIdCapture() async {
-    try {
-      final camStatus = await Permission.camera.request();
-      if (camStatus.isDenied || camStatus.isPermanentlyDenied) {
-        if (mounted) {
-          setState(() => _error =
-              'Camera permission is required for Face ID enrollment. Please enable it in Settings or choose from Gallery.');
-        }
-        return;
-      }
-    } catch (_) {}
-
-    final picker = ImagePicker();
-    final List<String> capturedPaths = [];
-
-    final steps = [
-      {
-        'title': 'Step 1: Frontal Pose',
-        'subtitle': 'Look directly at the front camera with a neutral expression.',
-        'icon': Icons.face_rounded,
-      },
-      {
-        'title': 'Step 2: Turn Left',
-        'subtitle': 'Turn your head slightly to the left (~25°) and capture.',
-        'icon': Icons.turn_left_rounded,
-      },
-      {
-        'title': 'Step 3: Turn Right',
-        'subtitle': 'Turn your head slightly to the right (~25°) and capture.',
-        'icon': Icons.turn_right_rounded,
-      },
-    ];
-
-    for (int i = 0; i < steps.length; i++) {
-      if (!mounted) return;
-
-      // Show angle prompt dialog before launching camera
-      final proceed = await showDialog<bool>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => AlertDialog(
-          backgroundColor: AppTheme.bgCard,
-          shape: const RoundedRectangleBorder(borderRadius: AppTheme.radiusLg),
-          title: Row(
-            children: [
-              Icon(steps[i]['icon'] as IconData, color: AppTheme.primary, size: 24),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  steps[i]['title'] as String,
-                  style: AppTheme.heading.copyWith(fontSize: 18),
-                ),
-              ),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                steps[i]['subtitle'] as String,
-                style: AppTheme.body,
-              ),
-              const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(3, (stepIdx) {
-                  final isDone = stepIdx < i;
-                  final isCurrent = stepIdx == i;
-                  return Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 4),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: isDone
-                          ? AppTheme.success.withOpacity(0.2)
-                          : isCurrent
-                              ? AppTheme.primary.withOpacity(0.2)
-                              : AppTheme.glassLight,
-                      borderRadius: AppTheme.radiusFull,
-                      border: Border.all(
-                        color: isDone
-                            ? AppTheme.success
-                            : isCurrent
-                                ? AppTheme.primary
-                                : AppTheme.glassBorder,
-                      ),
-                    ),
-                    child: Text(
-                      isDone
-                          ? '✓ Angle ${stepIdx + 1}'
-                          : isCurrent
-                              ? '• Angle ${stepIdx + 1}'
-                              : 'Angle ${stepIdx + 1}',
-                      style: AppTheme.caption.copyWith(
-                        color: isDone
-                            ? AppTheme.success
-                            : isCurrent
-                                ? AppTheme.primary
-                                : AppTheme.textMuted,
-                        fontWeight: isCurrent ? FontWeight.bold : FontWeight.normal,
-                      ),
-                    ),
-                  );
-                }),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text('Cancel', style: AppTheme.body.copyWith(color: AppTheme.textMuted)),
-            ),
-            ElevatedButton.icon(
-              onPressed: () => Navigator.pop(context, true),
-              icon: const Icon(Icons.camera_alt_rounded, size: 18),
-              label: Text(i == 0 ? 'Start Capture' : 'Capture Next Angle'),
-            ),
-          ],
+    final enrolled = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => const GuidedEnrollmentScreen()),
+    );
+    if (enrolled == true && mounted) {
+      setState(() => _consentGiven = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('✅ Face ID enrolled with 15 angle references!'),
+          backgroundColor: AppTheme.success,
+          duration: Duration(seconds: 4),
         ),
       );
-
-      if (proceed != true) return;
-
-      try {
-        final picked = await picker.pickImage(
-          source: ImageSource.camera,
-          maxWidth: 1280,
-          maxHeight: 1280,
-          imageQuality: 90,
-          preferredCameraDevice: CameraDevice.front,
-        );
-
-        if (picked == null) {
-          // User cancelled camera
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Enrollment cancelled.')),
-            );
-          }
-          return;
-        }
-
-        capturedPaths.add(picked.path);
-      } catch (err) {
-        if (mounted) {
-          setState(() => _error = 'Could not open camera: $err');
-        }
-        return;
-      }
-    }
-
-    if (capturedPaths.length == 3) {
-      await _processAndEnrollFiles(capturedPaths);
+      await _load();
     }
   }
 

@@ -66,70 +66,70 @@ async def enroll_face_profile_from_photos(
             detail="No photo files provided for enrollment.",
         )
 
-    angle_labels = ["Front", "Left Angle", "Right Angle", "Additional Pose", "Additional Pose"]
+    # Minimum accepted embeddings required for a valid enrollment
+    MIN_EMBEDDINGS = 10
+
     all_embeddings: list[list[float]] = []
+    skipped = 0
 
     for idx, f in enumerate(input_files):
-        label = angle_labels[idx] if idx < len(angle_labels) else f"Photo {idx + 1}"
+        label = f"Frame {idx + 1}"
         contents = await f.read()
 
         if len(contents) > MAX_IMAGE_SIZE_BYTES:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"{label} photo is too large (maximum size is 25 MB).",
-            )
+            logger.warning(f"Enrollment {label} too large ({len(contents)} bytes) — skipping.")
+            del contents
+            skipped += 1
+            continue
         if len(contents) == 0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"{label} photo is empty.",
-            )
+            logger.warning(f"Enrollment {label} is empty — skipping.")
+            del contents
+            skipped += 1
+            continue
 
         try:
             faces = face_engine.detect_and_embed(contents)
         except Exception as e:
-            logger.error(f"Error during face processing for {label}: {e}")
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Could not process image format for {label}. Please upload standard JPEG or PNG photos.",
-            )
+            logger.warning(f"Face processing failed for enrollment {label}: {e} — skipping.")
+            faces = []
         finally:
             del contents
             gc.collect()
 
         if len(faces) == 0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"No face detected in {label} photo. Please ensure your face is clearly visible and well-lit.",
-            )
+            logger.debug(f"No face in enrollment {label} — skipping.")
+            skipped += 1
+            continue
 
         if len(faces) > 1:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Multiple faces detected in {label} photo. Please ensure only you are in the frame.",
-            )
+            logger.debug(f"Multiple faces in enrollment {label} — skipping.")
+            skipped += 1
+            continue
 
-        # Ensure face is sufficiently close/clear (not a distant speck)
         bbox = faces[0].get("bbox", [0, 0, 0, 0])
         bw, bh = bbox[2], bbox[3]
         if bw < 40 or bh < 40:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Face in {label} photo is too small or distant. Please hold the camera closer.",
-            )
+            logger.debug(f"Face too small in enrollment {label} (bbox {bw}×{bh}) — skipping.")
+            skipped += 1
+            continue
 
         emb = faces[0]["embedding"]
         if len(emb) != 512:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Face embedding generation produced an invalid vector for {label}.",
-            )
+            logger.warning(f"Invalid embedding length ({len(emb)}) for enrollment {label} — skipping.")
+            skipped += 1
+            continue
 
         all_embeddings.append(emb)
 
-    if not all_embeddings:
+    if len(all_embeddings) < MIN_EMBEDDINGS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No valid face embeddings could be generated.",
+            detail=(
+                f"Enrollment produced only {len(all_embeddings)} valid face embedding(s) "
+                f"from {len(input_files)} frame(s) ({skipped} rejected). "
+                f"At least {MIN_EMBEDDINGS} are required. "
+                "Please re-enroll with better lighting and ensure your face is clearly visible."
+            ),
         )
 
     # Compute normalized composite embedding for primary vector column
@@ -153,10 +153,16 @@ async def enroll_face_profile_from_photos(
         db.add(profile)
 
     db.commit()
-    logger.info(f"User {current_user.id} face profile enrolled with {len(all_embeddings)} angles.")
+    logger.info(
+        f"User {current_user.id} enrolled with {len(all_embeddings)} embeddings "
+        f"({skipped} frames skipped) from {len(input_files)} submitted."
+    )
     return {
         "status": "ok",
-        "message": f"Face profile registered successfully with {len(all_embeddings)} angle representations.",
+        "message": (
+            f"Face profile registered successfully with {len(all_embeddings)} "
+            f"angle representations."
+        ),
     }
 
 

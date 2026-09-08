@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -10,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../services/api_client.dart';
 import '../services/crypto_service.dart';
+import '../services/face_inference_service.dart';
 import '../theme/app_theme.dart';
 import 'room_key_screen.dart';
 
@@ -93,7 +95,7 @@ class _RoomScreenState extends State<RoomScreen>
     }
   }
 
-  // ── Photo Upload (Backend-Driven) ─────────────────────────────────────────
+  // ── Photo Upload (Client-Side Encrypted) ───────────────────────────────────
 
   Future<void> _uploadPhoto() async {
     final picker = ImagePicker();
@@ -110,14 +112,43 @@ class _RoomScreenState extends State<RoomScreen>
       _uploadStatus = null;
     });
 
+    final key = _roomKey ??
+        await CryptoService.instance.getOrCreateRoomKey(roomId, roomCode);
+    _roomKey = key;
+
     int succeeded = 0, failed = 0;
 
     for (int i = 0; i < files.length; i++) {
       final file = files[i];
       setState(() => _uploadStatus =
-          'Uploading photo ${i + 1} of ${files.length}…');
+          'Analyzing faces (${i + 1} of ${files.length})…');
+
       try {
-        await ApiClient.uploadPhotoFile(roomId, file.path);
+        // 1. Client-side face detection & ArcFace 512-d embedding extraction
+        List<Map<String, dynamic>> faceResults = [];
+        try {
+          final results = await FaceInferenceService.instance
+              .detectAndEmbedFromPath(file.path);
+          faceResults = results.map((r) => r.toJson()).toList();
+        } catch (err) {
+          debugPrint('[Upload] Client face detection notice: $err');
+        }
+
+        // 2. Client-side AES-256-GCM encryption with the room key
+        setState(() => _uploadStatus =
+            'Encrypting photo ${i + 1} of ${files.length}…');
+        final plainBytes = await File(file.path).readAsBytes();
+        final encryptedBytes =
+            await CryptoService.instance.encryptPhoto(plainBytes, key);
+
+        // 3. Upload ONLY encrypted ciphertext blob to Supabase Storage
+        setState(() => _uploadStatus =
+            'Uploading encrypted photo ${i + 1} of ${files.length}…');
+        await ApiClient.uploadEncryptedPhoto(
+          roomId,
+          encryptedBytes,
+          faceResults,
+        );
         succeeded++;
       } on ApiException catch (e) {
         failed++;
@@ -137,7 +168,8 @@ class _RoomScreenState extends State<RoomScreen>
     if (failed == 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('✅ $succeeded photo${succeeded == 1 ? '' : 's'} uploaded successfully!'),
+          content: Text(
+              '✅ $succeeded encrypted photo${succeeded == 1 ? '' : 's'} uploaded!'),
           backgroundColor: AppTheme.success,
         ),
       );
@@ -599,10 +631,11 @@ class _PhotoCardState extends State<_PhotoCard> {
               _loading = false;
             });
           }
-        } catch (_) {
+        } catch (decErr) {
+          debugPrint('[PhotoCard] Decryption error: $decErr');
           if (mounted) {
             setState(() {
-              _decryptedBytes = response.bodyBytes;
+              _error = true;
               _loading = false;
             });
           }

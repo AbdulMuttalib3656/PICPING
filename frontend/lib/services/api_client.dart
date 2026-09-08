@@ -123,36 +123,6 @@ class ApiClient {
 
   // ── Photos ─────────────────────────────────────────────────────────────────
 
-  /// Upload photo bytes directly into a room.
-  /// Backend stores photo in Supabase Storage and performs face matching.
-  static Future<Map<String, dynamic>> uploadPhotoFile(
-    String roomId,
-    String filePath,
-  ) async {
-    final uri = _uri('/rooms/$roomId/photos');
-    final request = http.MultipartRequest('POST', uri);
-    final token = await TokenStorage.getToken();
-    if (token == null || token.isEmpty) {
-      throw const ApiException(401, 'Please log in to upload photos.');
-    }
-    request.headers['Authorization'] = 'Bearer $token';
-
-    final file = File(filePath);
-    final bytes = await file.readAsBytes();
-    final ext = filePath.toLowerCase().endsWith('.png') ? 'png' : 'jpg';
-
-    request.files.add(http.MultipartFile.fromBytes(
-      'file',
-      bytes,
-      filename: 'photo.$ext',
-      contentType: MediaType('image', ext == 'png' ? 'png' : 'jpeg'),
-    ));
-
-    final streamedRes = await request.send();
-    final res = await http.Response.fromStream(streamedRes);
-    _checkOk(res);
-    return jsonDecode(res.body);
-  }
 
   /// Upload an encrypted or raw photo blob with optional precomputed embeddings
   static Future<Map<String, dynamic>> uploadEncryptedPhoto(
@@ -237,6 +207,36 @@ class ApiClient {
     bool consentAccepted = true,
   }) async {
     return uploadFaceProfilePhotos([filePath], consentAccepted: consentAccepted);
+  }
+
+  /// Upload in-memory JPEG frames from live camera enrollment.
+  /// Accepts raw bytes — no temp files written to disk.
+  static Future<Map<String, dynamic>> uploadEnrollmentFrames(
+    List<Uint8List> frames, {
+    bool consentAccepted = true,
+  }) async {
+    final uri = _uri('/face-profile/upload');
+    final request = http.MultipartRequest('POST', uri);
+    final token = await TokenStorage.getToken();
+    if (token == null || token.isEmpty) {
+      throw const ApiException(401, 'Please log in to register face profile.');
+    }
+    request.headers['Authorization'] = 'Bearer $token';
+    request.fields['consent_accepted'] = consentAccepted.toString();
+
+    for (int i = 0; i < frames.length; i++) {
+      request.files.add(http.MultipartFile.fromBytes(
+        'files',
+        frames[i],
+        filename: 'enrollment_$i.jpg',
+        contentType: MediaType('image', 'jpeg'),
+      ));
+    }
+
+    final streamedRes = await request.send();
+    final res = await http.Response.fromStream(streamedRes);
+    _checkOk(res);
+    return jsonDecode(res.body);
   }
 
   /// Direct embedding vector registration (fallback)

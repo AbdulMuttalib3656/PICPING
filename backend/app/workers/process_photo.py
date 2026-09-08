@@ -47,7 +47,7 @@ def process_photo_job(
             data = photo_bytes
             if data is None:
                 data = storage.download_bytes(photo.storage_key)
-            if data:
+            if data and not photo.encrypted:
                 try:
                     faces = face_engine.detect_and_embed(data)
                 except Exception as err:

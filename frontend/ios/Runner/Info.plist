@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>FaceLinkAI uses the front camera for Face ID enrollment. Captured frames are processed immediately to generate face references and are never stored.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Camera access on iOS requires microphone permission. FaceLinkAI does not record or use audio.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

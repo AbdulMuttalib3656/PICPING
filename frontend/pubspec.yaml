@@ -39,6 +39,7 @@ dependencies:
 
   # Permissions
   permission_handler: ^11.3.1
+  camera: ^0.11.0          # Live camera preview for guided Face ID enrollment
 
   # Sharing & QR
   share_plus: ^10.1.4
