@@ -188,7 +188,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         _buildTile(
                           icon: Icons.lock_outline_rounded,
                           iconColor: AppTheme.gold,
-                          label: 'How FaceLinkAI Works',
+                          label: 'How PICPING Works',
                           subtitle: 'Client-side encryption & on-device ArcFace',
                           onTap: () => _showFaceInfo(context),
                         ),
@@ -198,8 +198,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         _buildTile(
                           icon: Icons.face_retouching_natural_rounded,
                           iconColor: AppTheme.primary,
-                          label: 'FaceLinkAI',
-                          subtitle: 'Version 2.0.0 · Privacy-First Edition',
+                          label: 'PICPING',
+                          subtitle: 'Version 2.1.0 · Privacy-First Edition',
                           onTap: null,
                         ),
                       ]).animate().fadeIn(delay: 300.ms).slideY(begin: 0.2),

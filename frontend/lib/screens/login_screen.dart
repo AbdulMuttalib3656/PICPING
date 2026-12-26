@@ -145,7 +145,7 @@ class _LoginScreenState extends State<LoginScreen>
               color: Colors.white, size: 28),
         ).animate().scale(duration: 600.ms, curve: Curves.elasticOut),
         const SizedBox(height: 20),
-        Text('FaceLinkAI', style: AppTheme.displayLg)
+        Text('PICPING', style: AppTheme.displayLg)
             .animate().fadeIn(delay: 100.ms).slideY(begin: 0.3),
         const SizedBox(height: 8),
         Text(

@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -137,7 +136,7 @@ class _RoomScreenState extends State<RoomScreen>
         // 2. Client-side AES-256-GCM encryption with the room key
         setState(() => _uploadStatus =
             'Encrypting photo ${i + 1} of ${files.length}…');
-        final plainBytes = await File(file.path).readAsBytes();
+        final plainBytes = await file.readAsBytes();
         final encryptedBytes =
             await CryptoService.instance.encryptPhoto(plainBytes, key);
 
@@ -524,7 +523,7 @@ class _RoomScreenState extends State<RoomScreen>
                     ),
                     IconButton(
                       onPressed: () => Share.share(
-                        'Join my FaceLinkAI room with code: $roomCode',
+                        'Join my PICPING room with code: $roomCode',
                       ),
                       icon: const Icon(Icons.ios_share_rounded,
                           color: AppTheme.textSecondary, size: 20),

@@ -1,7 +1,7 @@
 name: facelinkai
-description: FaceLinkAI - Privacy-first face-matching photo sharing. Photos encrypted on-device.
+description: PICPING - Privacy-first face-matching photo sharing. Photos encrypted on-device.
 publish_to: 'none'
-version: 2.0.0+2
+version: 2.1.0+3
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
@@ -57,6 +57,8 @@ flutter:
   uses-material-design: true
 
   assets:
+    # PICPING brand logo
+    - assets/brand/picping-logo.svg
     # ArcFace MobileFaceNet ONNX model (512-dim, on-device face embedding)
     # Download script: scripts/download_models.py
     - assets/models/w600k_mbf.onnx

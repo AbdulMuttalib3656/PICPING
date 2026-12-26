@@ -220,7 +220,7 @@ class _FaceProfileScreenState extends State<FaceProfileScreen>
         shape: const RoundedRectangleBorder(borderRadius: AppTheme.radiusLg),
         title: Text('Biometric Consent', style: AppTheme.heading),
         content: Text(
-          'FaceLinkAI will:\n\n'
+          'PICPING will:\n\n'
           '• Analyze your photo angles to extract a mathematical face vector\n'
           '• Store only that numeric vector in the database\n'
           '• Immediately discard and delete source photos (never stored)\n'

@@ -22,7 +22,8 @@ class RoomKeyService {
   static RoomKeyService get instance => _instance ??= RoomKeyService._();
   RoomKeyService._();
 
-  static const String _scheme = 'facelinkai';
+  static const String _scheme = 'picping';
+  static const String _legacyScheme = 'facelinkai';
   static const String _host = 'join';
 
   /// Build the join URI that encodes both the room code and encryption key.
@@ -35,7 +36,7 @@ class RoomKeyService {
   /// Build a human-readable share text with the join URI embedded.
   String buildShareText(String roomCode, Uint8List key) {
     final uri = buildJoinUri(roomCode, key);
-    return 'Join my FaceLinkAI room:\n$uri\n\n'
+    return 'Join my PICPING room:\n$uri\n\n'
         '⚠️ Only share this via a secure channel (in person or end-to-end encrypted messaging). '
         'Anyone with this link can view room photos.';
   }
@@ -67,7 +68,10 @@ class RoomKeyService {
     }
   }
 
-  /// Check if a raw string looks like a FaceLinkAI join URI.
+  /// Check if a raw string looks like a PICPING (or legacy FaceLinkAI) join URI.
   bool isJoinUri(String s) =>
-      s.startsWith('$_scheme://$_host#') && s.contains('code=') && s.contains('key=');
+      (s.startsWith('$_scheme://$_host#') ||
+          s.startsWith('$_legacyScheme://$_host#')) &&
+      s.contains('code=') &&
+      s.contains('key=');
 }

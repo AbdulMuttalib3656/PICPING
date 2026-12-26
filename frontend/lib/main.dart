@@ -44,9 +44,9 @@ class FaceLinkAIApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'FaceLinkAI',
+      title: 'PICPING',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.darkTheme,
+      theme: AppTheme.lightTheme,
       routes: {
         '/signup': (_) => const SignupScreen(),
         '/home':   (_) => const HomeScreen(),
@@ -151,12 +151,12 @@ class _SplashGateState extends State<_SplashGate>
 
               const SizedBox(height: 28),
 
-              Text('FaceLinkAI',
-                  style: GoogleFonts.poppins(
+              Text('PICPING',
+                  style: GoogleFonts.plusJakartaSans(
                     fontSize: 36,
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.textPrimary,
-                    letterSpacing: -0.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.primary,
+                    letterSpacing: -1.0,
                   ))
                   .animate()
                   .fadeIn(delay: 300.ms, duration: 500.ms)
@@ -164,7 +164,7 @@ class _SplashGateState extends State<_SplashGate>
 
               const SizedBox(height: 10),
 
-              Text('Find yourself in every photo',
+              Text('Your face. Your photos.',
                   style: AppTheme.subheading)
                   .animate()
                   .fadeIn(delay: 500.ms, duration: 500.ms),

@@ -1,17 +1,10 @@
-# facelinkai
+# PICPING Mobile (Flutter)
 
-A new Flutter project.
+Privacy-first, end-to-end encrypted face-matching photo sharing mobile client.
 
-## Getting Started
+- **UI:** Unified PICPING indigo (`#3B2FC9`) / coral (`#FF6B5A`) / lavender (`#F6F5FF`) glassmorphism design system (`lib/theme/app_theme.dart`).
+- **On-device AI:** Google ML Kit face detection + ArcFace MobileFaceNet ONNX (`assets/models/w600k_mbf.onnx`).
+- **Encryption:** Client-side AES-256-GCM (`lib/services/crypto_service.dart`).
+- **QR Key Exchange:** Fragment-based invite URIs (`picping://join#code=XXXXXX&key=...`) with legacy `facelinkai://` compatibility.
 
-This project is a starting point for a Flutter application.
-
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+See the root [README.md](../README.md) for full setup, benchmarks, and architecture.

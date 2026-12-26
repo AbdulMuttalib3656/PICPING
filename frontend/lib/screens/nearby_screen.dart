@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:gal/gal.dart';
@@ -49,6 +50,16 @@ class _NearbyScreenState extends State<NearbyScreen>
   }
 
   Future<void> _setup() async {
+    if (kIsWeb || !Platform.isAndroid) {
+      if (mounted) {
+        setState(() {
+          _error =
+              'Nearby Wi-Fi Direct sharing is available on Android devices only. '
+              'Use Rooms on Web or iOS to share encrypted photos.';
+        });
+      }
+      return;
+    }
     try {
       await NearbyShareService.initialize();
       final granted =

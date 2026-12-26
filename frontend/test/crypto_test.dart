@@ -13,7 +13,7 @@ void main() {
 
     test('build and parse join URI with fragment', () {
       final uri = service.buildJoinUri('123456', testKey);
-      expect(uri, startsWith('facelinkai://join#'));
+      expect(uri, startsWith('picping://join#'));
       expect(uri, contains('code=123456'));
       expect(uri, contains('key='));
 
@@ -22,6 +22,15 @@ void main() {
       expect(parsed!.roomCode, equals('123456'));
       expect(parsed.key.length, equals(32));
       expect(parsed.key, equals(testKey));
+    });
+
+    test('legacy facelinkai join URI remains compatible', () {
+      const legacyPrefix = 'facelinkai://join#code=654321&key=';
+      final uri = '$legacyPrefix${base64Url.encode(testKey)}';
+      expect(service.isJoinUri(uri), isTrue);
+      final parsed = service.parseJoinUri(uri);
+      expect(parsed, isNotNull);
+      expect(parsed!.roomCode, equals('654321'));
     });
 
     test('isJoinUri detection', () {

@@ -121,8 +121,8 @@ class _HomeScreenState extends State<HomeScreen>
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('FaceLinkAI', style: AppTheme.heading),
-              Text('AI-powered photo matching',
+              Text('PICPING', style: AppTheme.heading.copyWith(color: AppTheme.primary)),
+              Text('Your face. Your photos.',
                   style: AppTheme.bodySmall),
             ],
           ),
@@ -697,7 +697,12 @@ class _RoomsTabState extends State<_RoomsTab> {
               suffixIcon: _joinCodeCtrl.text.length == 6
                   ? const Icon(Icons.check_circle_rounded,
                       color: AppTheme.success, size: 20)
-                  : null,
+                  : IconButton(
+                      tooltip: 'Scan Room QR',
+                      onPressed: _scanQrToJoin,
+                      icon: const Icon(Icons.qr_code_scanner_rounded,
+                          color: AppTheme.primary, size: 20),
+                    ),
             ),
             onChanged: (_) => setState(() {}),
           ),

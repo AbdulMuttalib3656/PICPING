@@ -121,6 +121,32 @@ class ApiClient {
     return jsonDecode(res.body);
   }
 
+  static Future<void> leaveRoom(String roomId) async {
+    final res = await http.delete(_uri('/rooms/$roomId/leave'),
+        headers: await _authHeaders());
+    _checkOk(res);
+  }
+
+  static Future<Map<String, dynamic>> getRoomStats(String roomId) async {
+    final res = await http.get(_uri('/rooms/$roomId/photos/stats'),
+        headers: await _authHeaders());
+    _checkOk(res);
+    return jsonDecode(res.body);
+  }
+
+  static Future<List<dynamic>> getRoomPhotoStatuses(String roomId) async {
+    final res = await http.get(_uri('/rooms/$roomId/photos'),
+        headers: await _authHeaders());
+    _checkOk(res);
+    return jsonDecode(res.body);
+  }
+
+  static Future<void> deletePhoto(String roomId, String photoId) async {
+    final res = await http.delete(_uri('/rooms/$roomId/photos/$photoId'),
+        headers: await _authHeaders());
+    _checkOk(res);
+  }
+
   // ── Photos ─────────────────────────────────────────────────────────────────
 
 

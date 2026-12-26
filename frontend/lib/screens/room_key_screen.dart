@@ -54,7 +54,7 @@ class _RoomKeyScreenState extends State<RoomKeyScreen>
   Future<void> _share() async {
     final text =
         RoomKeyService.instance.buildShareText(widget.roomCode, widget.roomKey);
-    await Share.share(text, subject: 'Join ${widget.roomName} on FaceLinkAI');
+    await Share.share(text, subject: 'Join ${widget.roomName} on PICPING');
   }
 
   void _copyUri() {
