@@ -27,9 +27,7 @@ import {
 } from 'lucide-react';
 import {
   api,
-  getApiBaseUrl,
   getToken,
-  setApiBaseUrl,
   setToken,
   type FaceProfileStatus,
   type MatchedPhoto,
@@ -212,7 +210,6 @@ export default function App() {
   const [enrollConsent, setEnrollConsent] = useState(false);
   const [matchBeforeEncrypt, setMatchBeforeEncrypt] = useState(true);
   const [uploadStep, setUploadStep] = useState<string | null>(null);
-  const [apiUrlDraft, setApiUrlDraft] = useState(getApiBaseUrl());
   const [deletePassword, setDeletePassword] = useState('');
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const faceInputRef = useRef<HTMLInputElement | null>(null);
@@ -454,7 +451,7 @@ export default function App() {
         const file = list[i];
         let embeddings: Awaited<ReturnType<typeof api.detectEmbeddingsInRam>>['embeddings'] = [];
         if (matchBeforeEncrypt) {
-          setUploadStep(`Detecting faces in RAM (${i + 1}/${list.length})…`);
+          setUploadStep(`Analyzing faces (${i + 1}/${list.length})…`);
           try {
             const det = await api.detectEmbeddingsInRam(file);
             embeddings = det.embeddings || [];
@@ -564,11 +561,6 @@ export default function App() {
     setDrawerOpen(false);
     clearAlerts();
     setView('auth');
-  };
-
-  const handleSaveApiUrl = () => {
-    setApiBaseUrl(apiUrlDraft);
-    setSuccess(`Backend API URL updated to ${getApiBaseUrl()}`);
   };
 
   const handleDeleteAccount = async (e: React.FormEvent) => {
@@ -1377,9 +1369,9 @@ export default function App() {
                       onChange={(e) => setMatchBeforeEncrypt(e.target.checked)}
                     />
                     <span>
-                      Extract 512-d face vectors in RAM before encrypting so matches appear in
-                      galleries automatically. Plaintext images are discarded immediately and never
-                      stored.
+                      Enable automatic face matching for this upload (recommended). Face vectors are
+                      computed in temporary memory and discarded immediately — only the encrypted
+                      photo is saved.
                     </span>
                   </label>
                   <button
@@ -1581,29 +1573,37 @@ export default function App() {
                 <div className="privacy-card-icon">
                   <ShieldCheck size={24} />
                 </div>
-                <h2>Connection &amp; Account</h2>
-                <p>Configure the FastAPI backend URL used by this web client or delete your data.</p>
+                <h2>Account &amp; Security</h2>
+                <p>Your account overview and permanent data-removal controls.</p>
 
-                <label style={{ marginTop: 14 }}>
-                  Backend API Base URL
-                  <input
-                    type="url"
-                    value={apiUrlDraft}
-                    onChange={(e) => setApiUrlDraft(e.target.value)}
-                    placeholder="https://picping.onrender.com"
-                  />
-                </label>
-                <button className="btn secondary" onClick={handleSaveApiUrl}>
-                  Save API endpoint
-                </button>
+                <div className="gate-row" style={{ marginTop: 12 }}>
+                  <span className="gate-indicator active" />
+                  <span>Display name</span>
+                  <b style={{ color: '#1e1a4d' }}>{user?.display_name || 'Member'}</b>
+                </div>
+                <div className="gate-row">
+                  <span className="gate-indicator active" />
+                  <span>Email</span>
+                  <b style={{ color: '#1e1a4d' }}>{user?.email || '—'}</b>
+                </div>
+                <div className="gate-row">
+                  <span className="gate-indicator active" />
+                  <span>Rooms joined</span>
+                  <b style={{ color: '#1e1a4d' }}>{rooms.length}</b>
+                </div>
+                <div className="gate-row">
+                  <span className="gate-indicator active" />
+                  <span>Room key storage</span>
+                  <b style={{ color: '#157554' }}>Browser only (#fragment)</b>
+                </div>
 
                 <div className="privacy-alert">
                   <AlertCircle size={18} />
                   <div>
                     <b>Delete account permanently</b>
                     <p>
-                      Removes your face embedding, memberships, match records, and account in one
-                      step.
+                      Removes your face embedding, rooms, uploaded photos, match records, and
+                      account in one step.
                     </p>
                   </div>
                 </div>

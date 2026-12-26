@@ -3,21 +3,11 @@
  */
 
 const TOKEN_KEY = 'picping_auth_token';
-const BASE_URL_KEY = 'picping_api_base_url';
 const DEFAULT_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || 'https://picping.onrender.com';
 
 export function getApiBaseUrl(): string {
-  return (localStorage.getItem(BASE_URL_KEY) || DEFAULT_BASE_URL).replace(/\/+$/, '');
-}
-
-export function setApiBaseUrl(url: string): void {
-  const clean = url.trim().replace(/\/+$/, '');
-  if (clean) {
-    localStorage.setItem(BASE_URL_KEY, clean);
-  } else {
-    localStorage.removeItem(BASE_URL_KEY);
-  }
+  return DEFAULT_BASE_URL.replace(/\/+$/, '');
 }
 
 export function getToken(): string | null {
