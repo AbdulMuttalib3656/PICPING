@@ -31,20 +31,21 @@ async def enroll_face_profile_from_photos(
     files: list[UploadFile] = File(None),
     file: UploadFile = File(None),
     consent_accepted: bool = Form(True),
+    min_embeddings: int = Form(1, ge=1, le=15),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """
     Backend-driven face profile enrollment supporting Face ID-style multi-angle
-    captures (Front, Left, Right) or single photo fallback.
-    
+    captures (Front, Left, Right) or 1-3 gallery photos.
+
     Workflow:
-    1. Receives 1 to 5 photo captures in memory.
+    1. Receives photo captures in memory.
     2. Runs face detection + ArcFace embedding extraction on each.
     3. Validates exactly one clear face per sample.
     4. Computes normalized composite embedding + stores full multi-angle set.
     5. Discards raw image bytes immediately from RAM.
-    
+
     PRIVACY: Photos are NEVER written to disk and NEVER saved to Supabase Storage.
     """
     if not consent_accepted:
@@ -66,8 +67,8 @@ async def enroll_face_profile_from_photos(
             detail="No photo files provided for enrollment.",
         )
 
-    # Minimum accepted embeddings required for a valid enrollment
-    MIN_EMBEDDINGS = 10
+    # Default allows 1-3 gallery photos while guided live capture can request more
+    required_embeddings = min(min_embeddings, len(input_files))
 
     all_embeddings: list[list[float]] = []
     skipped = 0
@@ -121,13 +122,13 @@ async def enroll_face_profile_from_photos(
 
         all_embeddings.append(emb)
 
-    if len(all_embeddings) < MIN_EMBEDDINGS:
+    if len(all_embeddings) < required_embeddings:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
                 f"Enrollment produced only {len(all_embeddings)} valid face embedding(s) "
                 f"from {len(input_files)} frame(s) ({skipped} rejected). "
-                f"At least {MIN_EMBEDDINGS} are required. "
+                f"At least {required_embeddings} are required. "
                 "Please re-enroll with better lighting and ensure your face is clearly visible."
             ),
         )
@@ -159,9 +160,11 @@ async def enroll_face_profile_from_photos(
     )
     return {
         "status": "ok",
+        "embeddings_count": len(all_embeddings),
+        "skipped_count": skipped,
         "message": (
             f"Face profile registered successfully with {len(all_embeddings)} "
-            f"angle representations."
+            f"angle representation(s)."
         ),
     }
 

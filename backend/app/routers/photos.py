@@ -10,7 +10,12 @@ from app.core.security import get_current_user
 from app.models.user import User
 from app.models.room import Room, RoomMember, UploadPermission
 from app.models.photo import Photo, PhotoMatch, ProcessingStatus
-from app.models.schemas_photo import PhotoUploadResponse, MyPhotoResponse
+from app.models.schemas_photo import (
+    PhotoUploadResponse,
+    MyPhotoResponse,
+    RoomPhotoStatusResponse,
+    RoomStatsResponse,
+)
 from app.services import storage
 from app.workers.process_photo import process_photo_job
 
@@ -166,3 +171,115 @@ def get_my_matched_photos(
         except Exception:
             continue
     return results
+
+
+@router.get("", response_model=list[RoomPhotoStatusResponse])
+def list_room_photo_statuses(
+    room_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Returns privacy-safe metadata (status, face count, encryption flag) for
+    photos in a room. NEVER returns signed URLs for other users' photos.
+    """
+    room = db.query(Room).filter(Room.id == room_id).first()
+    if not room:
+        raise HTTPException(status_code=404, detail="Room not found")
+
+    member = (
+        db.query(RoomMember)
+        .filter(RoomMember.room_id == room_id, RoomMember.user_id == current_user.id)
+        .first()
+    )
+    if not member and room.creator_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not a member of this room")
+
+    photos = (
+        db.query(Photo)
+        .filter(Photo.room_id == room_id)
+        .order_by(Photo.created_at.desc())
+        .all()
+    )
+    return photos
+
+
+@router.get("/stats", response_model=RoomStatsResponse)
+def get_room_stats(
+    room_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Returns summary statistics for a room scoped to the authenticated member."""
+    room = db.query(Room).filter(Room.id == room_id).first()
+    if not room:
+        raise HTTPException(status_code=404, detail="Room not found")
+
+    member = (
+        db.query(RoomMember)
+        .filter(RoomMember.room_id == room_id, RoomMember.user_id == current_user.id)
+        .first()
+    )
+    if not member and room.creator_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not a member of this room")
+
+    members_count = db.query(RoomMember).filter(RoomMember.room_id == room_id).count()
+    photos = db.query(Photo).filter(Photo.room_id == room_id).all()
+    total_photos = len(photos)
+    processed_photos = sum(1 for p in photos if p.status == ProcessingStatus.DONE)
+    pending_photos = sum(
+        1 for p in photos if p.status in (ProcessingStatus.PENDING, ProcessingStatus.PROCESSING)
+    )
+    failed_photos = sum(1 for p in photos if p.status == ProcessingStatus.FAILED)
+    faces_detected = sum(p.faces_detected or 0 for p in photos)
+    my_matches = (
+        db.query(PhotoMatch)
+        .join(Photo, Photo.id == PhotoMatch.photo_id)
+        .filter(PhotoMatch.user_id == current_user.id, Photo.room_id == room_id)
+        .count()
+    )
+
+    return RoomStatsResponse(
+        members_count=members_count,
+        total_photos=total_photos,
+        processed_photos=processed_photos,
+        pending_photos=pending_photos,
+        failed_photos=failed_photos,
+        faces_detected=faces_detected,
+        my_matches=my_matches,
+    )
+
+
+@router.delete("/{photo_id}", status_code=status.HTTP_200_OK)
+def delete_photo(
+    room_id: str,
+    photo_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Delete a photo (allowed only for the uploader or the room creator)."""
+    room = db.query(Room).filter(Room.id == room_id).first()
+    if not room:
+        raise HTTPException(status_code=404, detail="Room not found")
+
+    photo = db.query(Photo).filter(Photo.id == photo_id, Photo.room_id == room_id).first()
+    if not photo:
+        raise HTTPException(status_code=404, detail="Photo not found")
+
+    if photo.uploader_id != current_user.id and room.creator_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the uploader or room creator can delete this photo.",
+        )
+
+    storage_key = photo.storage_key
+    db.query(PhotoMatch).filter(PhotoMatch.photo_id == photo.id).delete()
+    db.delete(photo)
+    db.commit()
+
+    try:
+        storage.delete_object(storage_key)
+    except Exception:
+        pass
+
+    return {"status": "ok", "message": "Photo deleted."}

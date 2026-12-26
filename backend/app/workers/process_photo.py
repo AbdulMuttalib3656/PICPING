@@ -123,12 +123,25 @@ def process_photo_job(
                         best_score = score
 
             if best_score >= settings.FACE_MATCH_THRESHOLD:
-                match = PhotoMatch(
-                    photo_id=photo.id,
-                    user_id=member.user_id,
-                    similarity_score=int(best_score * 10000),
+                score_int = int(best_score * 10000)
+                existing_match = (
+                    db.query(PhotoMatch)
+                    .filter(
+                        PhotoMatch.photo_id == photo.id,
+                        PhotoMatch.user_id == member.user_id,
+                    )
+                    .first()
                 )
-                db.add(match)
+                if existing_match:
+                    if score_int > (existing_match.similarity_score or 0):
+                        existing_match.similarity_score = score_int
+                else:
+                    match = PhotoMatch(
+                        photo_id=photo.id,
+                        user_id=member.user_id,
+                        similarity_score=score_int,
+                    )
+                    db.add(match)
 
         # ── 3. Mark done ──────────────────────────────────────────────────────
         photo.status = ProcessingStatus.DONE

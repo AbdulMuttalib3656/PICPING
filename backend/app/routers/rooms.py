@@ -7,6 +7,7 @@ from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.user import User
 from app.models.room import Room, RoomMember
+from app.models.photo import Photo, PhotoMatch
 from app.models.schemas_room import (
     RoomCreateRequest,
     RoomJoinRequest,
@@ -150,6 +151,50 @@ def list_members(
     _require_membership(db, room_id, current_user.id)
     members = db.query(RoomMember).filter(RoomMember.room_id == room_id).all()
     return members
+
+
+@router.delete("/{room_id}/leave", status_code=status.HTTP_200_OK)
+def leave_room_and_withdraw_consent(
+    room_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Withdraw biometric consent for a room and leave it.
+    Deletes the user's RoomMember record and all PhotoMatch entries for this room.
+    """
+    room = db.query(Room).filter(Room.id == room_id).first()
+    if not room:
+        raise HTTPException(status_code=404, detail="Room not found")
+
+    member = (
+        db.query(RoomMember)
+        .filter(RoomMember.room_id == room_id, RoomMember.user_id == current_user.id)
+        .first()
+    )
+    if not member:
+        raise HTTPException(status_code=404, detail="Not a member of this room")
+
+    photo_ids = [
+        row[0] for row in db.query(Photo.id).filter(Photo.room_id == room_id).all()
+    ]
+    if photo_ids:
+        (
+            db.query(PhotoMatch)
+            .filter(
+                PhotoMatch.user_id == current_user.id,
+                PhotoMatch.photo_id.in_(photo_ids),
+            )
+            .delete(synchronize_session=False)
+        )
+
+    db.delete(member)
+    db.commit()
+
+    return {
+        "status": "ok",
+        "message": "Consent withdrawn, room left, and match records deleted.",
+    }
 
 
 def _require_membership(db: Session, room_id: str, user_id) -> RoomMember:

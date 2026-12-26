@@ -63,6 +63,14 @@ def download_bytes(key: str) -> bytes:
     return res.content
 
 
+def delete_object(key: str) -> None:
+    """Deletes an object from the private Supabase Storage bucket (best effort)."""
+    url = f"{_base_url()}/object/{settings.SUPABASE_STORAGE_BUCKET}/{key}"
+    res = requests.delete(url, headers=_headers(), timeout=30)
+    if res.status_code not in (200, 204, 404):
+        raise RuntimeError(f"Supabase Storage delete failed ({res.status_code}): {res.text}")
+
+
 def generate_signed_url(key: str, expires_in: int | None = None) -> str:
     """
     Generates a time-limited signed URL for reading a single object.

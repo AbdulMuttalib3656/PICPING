@@ -11,11 +11,11 @@ from app.services import storage
 from app.models import user, room, photo  # noqa: F401
 
 app = FastAPI(
-    title="FaceLinkAI API",
+    title="PICPING API",
     description="Privacy-first face-matching photo sharing backend. "
-                "Photos are encrypted client-side; the server stores and serves "
-                "encrypted blobs only. Face detection runs on the user's device.",
-    version="2.0.0",
+                "Photos are encrypted client-side with AES-256-GCM; the server stores and serves "
+                "encrypted blobs only and matches L2-normalized 512-dim ArcFace embeddings.",
+    version="2.1.0",
 )
 
 app.add_middleware(
@@ -62,4 +62,9 @@ def on_startup():
 
 @app.get("/health")
 def health_check():
-    return {"status": "ok", "version": "2.0.0"}
+    return {
+        "status": "ok",
+        "app": "PICPING",
+        "version": "2.1.0",
+        "environment": settings.ENVIRONMENT,
+    }
