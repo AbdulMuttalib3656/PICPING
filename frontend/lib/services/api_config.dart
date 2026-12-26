@@ -7,7 +7,7 @@
 class ApiConfig {
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://facelinkai-3tld.onrender.com',
+    defaultValue: 'https://picping.onrender.com',
   );
 
   // After deploying to Render, your URL will look like:

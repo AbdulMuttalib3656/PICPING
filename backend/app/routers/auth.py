@@ -5,9 +5,10 @@ from pydantic import BaseModel
 from app.core.database import get_db
 from app.core.security import hash_password, verify_password, create_access_token, get_current_user
 from app.models.user import User
-from app.models.room import RoomMember
-from app.models.photo import UserFaceProfile, PhotoMatch
+from app.models.room import Room, RoomMember
+from app.models.photo import UserFaceProfile, Photo, FaceEmbedding, PhotoMatch
 from app.models.schemas_auth import SignupRequest, LoginRequest, TokenResponse, UserResponse
+from app.services import storage
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -72,8 +73,36 @@ def delete_account(
     # Delete in dependency order to satisfy foreign key constraints
     db.query(UserFaceProfile).filter(UserFaceProfile.user_id == current_user.id).delete()
     db.query(PhotoMatch).filter(PhotoMatch.user_id == current_user.id).delete()
+
+    # Delete photos uploaded by this user (and their matches/embeddings/storage blobs)
+    owned_rooms = db.query(Room).filter(Room.creator_id == current_user.id).all()
+    owned_room_ids = [r.id for r in owned_rooms]
+
+    photos_to_delete = db.query(Photo).filter(
+        (Photo.uploader_id == current_user.id)
+        | (Photo.room_id.in_(owned_room_ids) if owned_room_ids else False)
+    ).all()
+    storage_keys = [p.storage_key for p in photos_to_delete]
+    photo_ids = [p.id for p in photos_to_delete]
+    if photo_ids:
+        db.query(PhotoMatch).filter(PhotoMatch.photo_id.in_(photo_ids)).delete(synchronize_session=False)
+        db.query(FaceEmbedding).filter(FaceEmbedding.photo_id.in_(photo_ids)).delete(synchronize_session=False)
+        db.query(Photo).filter(Photo.id.in_(photo_ids)).delete(synchronize_session=False)
+
+    # Delete memberships in owned rooms and the user's own memberships
+    if owned_room_ids:
+        db.query(RoomMember).filter(RoomMember.room_id.in_(owned_room_ids)).delete(synchronize_session=False)
+        db.query(Room).filter(Room.id.in_(owned_room_ids)).delete(synchronize_session=False)
+
     db.query(RoomMember).filter(RoomMember.user_id == current_user.id).delete()
     db.delete(current_user)
     db.commit()
+
+    # Best-effort storage cleanup after DB commit
+    for key in storage_keys:
+        try:
+            storage.delete_object(key)
+        except Exception:
+            pass
 
     return {"status": "ok", "message": "Account and all associated data deleted."}

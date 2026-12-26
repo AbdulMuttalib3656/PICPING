@@ -226,3 +226,49 @@ def delete_face_profile(
     db.delete(profile)
     db.commit()
     return {"status": "ok", "message": "Face profile deleted successfully"}
+
+
+@router.post("/detect-embeddings", status_code=status.HTTP_200_OK)
+async def detect_embeddings_in_ram(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Privacy-preserving helper for web clients without on-device WASM/ONNX yet.
+    Extracts 512-dim ArcFace embeddings + bounding boxes strictly in RAM and
+    discards the raw image bytes immediately (NEVER saved to disk or storage).
+    The web client then encrypts the photo with AES-256-GCM before uploading.
+    """
+    contents = await file.read()
+    if len(contents) == 0:
+        raise HTTPException(status_code=400, detail="Empty file uploaded.")
+    if len(contents) > MAX_IMAGE_SIZE_BYTES:
+        raise HTTPException(status_code=400, detail="File too large (max 25MB).")
+
+    try:
+        faces = face_engine.detect_and_embed(contents)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"RAM embedding extraction failed: {e}")
+        raise HTTPException(status_code=500, detail="Face detection failed on server.")
+    finally:
+        del contents
+        gc.collect()
+
+    formatted = []
+    for f in faces:
+        emb = f.get("embedding", [])
+        if len(emb) != 512:
+            continue
+        bbox = f.get("bbox", [0, 0, 0, 0])
+        formatted.append({
+            "embedding": emb,
+            "bbox_x": int(bbox[0]) if len(bbox) > 0 else 0,
+            "bbox_y": int(bbox[1]) if len(bbox) > 1 else 0,
+            "bbox_w": int(bbox[2]) if len(bbox) > 2 else 0,
+            "bbox_h": int(bbox[3]) if len(bbox) > 3 else 0,
+            "det_score": float(f.get("det_score", 1.0)),
+        })
+
+    return {"faces_detected": len(formatted), "embeddings": formatted}

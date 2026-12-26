@@ -210,6 +210,8 @@ export default function App() {
     enrolled_at: null,
   });
   const [enrollConsent, setEnrollConsent] = useState(false);
+  const [matchBeforeEncrypt, setMatchBeforeEncrypt] = useState(true);
+  const [uploadStep, setUploadStep] = useState<string | null>(null);
   const [apiUrlDraft, setApiUrlDraft] = useState(getApiBaseUrl());
   const [deletePassword, setDeletePassword] = useState('');
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -446,20 +448,39 @@ export default function App() {
     try {
       const key = roomKey ?? (await getOrCreateRoomKey(activeRoom.id, activeRoom.code));
       let uploaded = 0;
-      for (const file of Array.from(files)) {
+      let totalFaces = 0;
+      const list = Array.from(files);
+      for (let i = 0; i < list.length; i += 1) {
+        const file = list[i];
+        let embeddings: Awaited<ReturnType<typeof api.detectEmbeddingsInRam>>['embeddings'] = [];
+        if (matchBeforeEncrypt) {
+          setUploadStep(`Detecting faces in RAM (${i + 1}/${list.length})…`);
+          try {
+            const det = await api.detectEmbeddingsInRam(file);
+            embeddings = det.embeddings || [];
+            totalFaces += embeddings.length;
+          } catch {
+            embeddings = [];
+          }
+        }
+        setUploadStep(`Encrypting with AES-256-GCM (${i + 1}/${list.length})…`);
         const plain = new Uint8Array(await file.arrayBuffer());
         const encrypted = await encryptBytes(plain, key);
-        await api.uploadEncryptedPhoto(activeRoom.id, encrypted);
+        setUploadStep(`Uploading encrypted blob (${i + 1}/${list.length})…`);
+        await api.uploadEncryptedPhoto(activeRoom.id, encrypted, embeddings);
         uploaded += 1;
       }
       setSuccess(
-        `Encrypted and uploaded ${uploaded} photo${uploaded === 1 ? '' : 's'} with AES-256-GCM.`,
+        `Encrypted & uploaded ${uploaded} photo${uploaded === 1 ? '' : 's'}${
+          matchBeforeEncrypt ? ` (${totalFaces} face${totalFaces === 1 ? '' : 's'} detected in RAM for matching)` : ''
+        }.`,
       );
       await openRoom(activeRoom);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : 'Upload failed.');
     } finally {
       setBusy(false);
+      setUploadStep(null);
       if (photoInputRef.current) photoInputRef.current.value = '';
     }
   };
@@ -1349,12 +1370,24 @@ export default function App() {
                       onChange={(e) => handlePhotoUpload(e.target.files)}
                     />
                   </label>
+                  <label className="consent-box" style={{ margin: '10px 0 12px' }}>
+                    <input
+                      type="checkbox"
+                      checked={matchBeforeEncrypt}
+                      onChange={(e) => setMatchBeforeEncrypt(e.target.checked)}
+                    />
+                    <span>
+                      Extract 512-d face vectors in RAM before encrypting so matches appear in
+                      galleries automatically. Plaintext images are discarded immediately and never
+                      stored.
+                    </span>
+                  </label>
                   <button
                     className="btn primary full"
                     disabled={!canUpload || busy}
                     onClick={() => photoInputRef.current?.click()}
                   >
-                    <Upload size={15} /> {busy ? 'Encrypting & uploading…' : 'Select photos'}
+                    <Upload size={15} /> {uploadStep || (busy ? 'Encrypting & uploading…' : 'Select photos')}
                   </button>
                 </div>
 
@@ -1557,7 +1590,7 @@ export default function App() {
                     type="url"
                     value={apiUrlDraft}
                     onChange={(e) => setApiUrlDraft(e.target.value)}
-                    placeholder="https://facelinkai-3tld.onrender.com"
+                    placeholder="https://picping.onrender.com"
                   />
                 </label>
                 <button className="btn secondary" onClick={handleSaveApiUrl}>

@@ -5,7 +5,7 @@
 const TOKEN_KEY = 'picping_auth_token';
 const BASE_URL_KEY = 'picping_api_base_url';
 const DEFAULT_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'https://facelinkai-3tld.onrender.com';
+  import.meta.env.VITE_API_BASE_URL || 'https://picping.onrender.com';
 
 export function getApiBaseUrl(): string {
   return (localStorage.getItem(BASE_URL_KEY) || DEFAULT_BASE_URL).replace(/\/+$/, '');
@@ -80,6 +80,15 @@ export interface RoomStats {
 export interface FaceProfileStatus {
   enrolled: boolean;
   enrolled_at: string | null;
+}
+
+export interface DetectedEmbedding {
+  embedding: number[];
+  bbox_x: number;
+  bbox_y: number;
+  bbox_w: number;
+  bbox_h: number;
+  det_score?: number;
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -166,13 +175,31 @@ export const api = {
 
   getMyPhotos: (roomId: string) => request<MatchedPhoto[]>(`/rooms/${roomId}/photos/mine`),
 
-  async uploadEncryptedPhoto(roomId: string, encryptedBytes: Uint8Array): Promise<RoomPhotoStatus> {
+  async detectEmbeddingsInRam(
+    file: File,
+  ): Promise<{ faces_detected: number; embeddings: DetectedEmbedding[] }> {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    return request<{ faces_detected: number; embeddings: DetectedEmbedding[] }>(
+      '/face-profile/detect-embeddings',
+      {
+        method: 'POST',
+        body: form,
+      },
+    );
+  },
+
+  async uploadEncryptedPhoto(
+    roomId: string,
+    encryptedBytes: Uint8Array,
+    embeddings: DetectedEmbedding[] = [],
+  ): Promise<RoomPhotoStatus> {
     const form = new FormData();
     const copy = new Uint8Array(encryptedBytes.byteLength);
     copy.set(encryptedBytes);
     form.append('file', new Blob([copy.buffer], { type: 'application/octet-stream' }), 'photo.enc');
     form.append('encrypted', 'true');
-    form.append('embeddings_json', '[]');
+    form.append('embeddings_json', JSON.stringify(embeddings));
     return request<RoomPhotoStatus>(`/rooms/${roomId}/photos`, {
       method: 'POST',
       body: form,
