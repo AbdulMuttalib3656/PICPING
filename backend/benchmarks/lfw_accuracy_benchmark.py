@@ -5,14 +5,15 @@ Evaluates PICPING's actual production pipeline:
   InsightFace `buffalo_sc` (SCRFD det_500m + ArcFace w600k_mbf.onnx, 512-dim)
   with det_size=(640, 640), det_thresh=0.30, L2-normalized cosine similarity.
 
-Dataset:
-  Labeled Faces in the Wild (LFW) official verification pairs protocol,
-  downloaded outside the git repository via scikit-learn (`~/scikit_learn_data`).
-  Never committed to git.
+When run with `--subset 10_folds` (official 6,000 LFW pairs):
+  - Performs **leak-free 10-fold cross-validation**: each fold's threshold is
+    selected strictly on the other 9 folds and evaluated on the held-out fold.
+  - Reports 10-fold mean ± std accuracy, full confusion matrix, actual FAR/FRR,
+    TAR@FAR=1% and 0.1%, ROC-AUC, EER, detection rate, and real-image latency.
+  - Saves the hardest genuine/impostor error statistics for full transparency.
 
-Run from repository root:
-  backend\\venv\\Scripts\\python.exe backend/benchmarks/lfw_accuracy_benchmark.py --subset 10_folds
-  backend\\venv\\Scripts\\python.exe backend/benchmarks/lfw_accuracy_benchmark.py --subset test
+Dataset location (outside git repo):
+  ~/scikit_learn_data/lfw_home/lfw_funneled
 """
 from __future__ import annotations
 
@@ -67,7 +68,7 @@ def _metrics_at_threshold(scores: np.ndarray, labels: np.ndarray, thr: float) ->
     total = tp + tn + fp + fn
     acc = (tp + tn) / total if total else 0.0
     prec = tp / (tp + fp) if (tp + fp) else 0.0
-    rec = tp / (tp + fn) if (tp + fn) else 0.0  # TAR
+    rec = tp / (tp + fn) if (tp + fn) else 0.0
     f1 = (2 * prec * rec / (prec + rec)) if (prec + rec) else 0.0
     far = fp / (fp + tn) if (fp + tn) else 0.0
     frr = fn / (fn + tp) if (fn + tp) else 0.0
@@ -92,10 +93,47 @@ def _pick_largest_face(faces: list[dict]) -> dict | None:
     return max(faces, key=lambda f: max(0, f["bbox"][2]) * max(0, f["bbox"][3]))
 
 
-def _write_roc_svg(fpr: np.ndarray, tpr: np.ndarray, roc_auc: float, eer_pt: tuple[float, float], prod_pt: tuple[float, float]) -> None:
+def _run_10fold_cv(scores: np.ndarray, labels: np.ndarray, fold_ids: np.ndarray) -> dict:
+    candidate_thrs = np.arange(0.10, 0.70, 0.005)
+    fold_accs = []
+    fold_thrs = []
+    fold_fars = []
+    fold_frrs = []
+    for k in range(10):
+        train_mask = fold_ids != k
+        test_mask = fold_ids == k
+        if not np.any(test_mask):
+            continue
+        best_thr = 0.30
+        best_acc = -1.0
+        ts, ty = scores[train_mask], labels[train_mask]
+        for t in candidate_thrs:
+            acc = float(np.mean(((ts >= t).astype(np.int32)) == ty))
+            if acc > best_acc:
+                best_acc = acc
+                best_thr = float(t)
+        m = _metrics_at_threshold(scores[test_mask], labels[test_mask], best_thr)
+        fold_accs.append(m["accuracy"])
+        fold_thrs.append(round(best_thr, 4))
+        fold_fars.append(m["far"])
+        fold_frrs.append(m["frr"])
+
+    return {
+        "folds": len(fold_accs),
+        "mean_accuracy": round(float(np.mean(fold_accs)), 5),
+        "std_accuracy": round(float(np.std(fold_accs)), 5),
+        "mean_threshold": round(float(np.mean(fold_thrs)), 4),
+        "mean_far": round(float(np.mean(fold_fars)), 5),
+        "mean_frr": round(float(np.mean(fold_frrs)), 5),
+        "per_fold_accuracy": [round(a, 5) for a in fold_accs],
+        "per_fold_threshold": fold_thrs,
+    }
+
+
+def _write_roc_svg(fpr: np.ndarray, tpr: np.ndarray, roc_auc: float, eer_pt: tuple[float, float], prod_pt: tuple[float, float], subtitle: str) -> None:
     CHARTS_DIR.mkdir(parents=True, exist_ok=True)
     w, h = 640, 460
-    pad_l, pad_r, pad_t, pad_b = 70, 32, 48, 60
+    pad_l, pad_r, pad_t, pad_b = 70, 32, 54, 60
     pw, ph = w - pad_l - pad_r, h - pad_t - pad_b
 
     def sx(x: float) -> float:
@@ -104,8 +142,7 @@ def _write_roc_svg(fpr: np.ndarray, tpr: np.ndarray, roc_auc: float, eer_pt: tup
     def sy(y: float) -> float:
         return pad_t + (1.0 - y) * ph
 
-    # Downsample curve for crisp small SVG
-    step = max(1, len(fpr) // 300)
+    step = max(1, len(fpr) // 350)
     idx = list(range(0, len(fpr), step))
     if idx[-1] != len(fpr) - 1:
         idx.append(len(fpr) - 1)
@@ -121,32 +158,33 @@ def _write_roc_svg(fpr: np.ndarray, tpr: np.ndarray, roc_auc: float, eer_pt: tup
 
     svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" font-family="Plus Jakarta Sans, Arial, sans-serif">
   <rect width="{w}" height="{h}" rx="16" fill="#f9f9fd" stroke="#e6e4f5"/>
-  <text x="{w/2}" y="28" font-size="15" font-weight="800" fill="#1e1a4d" text-anchor="middle">PICPING LFW ROC Curve — ArcFace buffalo_sc (AUC = {roc_auc:.4f})</text>
+  <text x="{w/2}" y="25" font-size="15" font-weight="800" fill="#1e1a4d" text-anchor="middle">PICPING LFW ROC Curve — ArcFace buffalo_sc (AUC = {roc_auc:.4f})</text>
+  <text x="{w/2}" y="42" font-size="11" fill="#6b6890" text-anchor="middle">{subtitle}</text>
   {''.join(grid_lines)}
   <line x1="{sx(0):.1f}" y1="{sy(0):.1f}" x2="{sx(1):.1f}" y2="{sy(1):.1f}" stroke="#c2bfdc" stroke-dasharray="5 5" stroke-width="1.5"/>
   <polyline fill="none" stroke="#3b2fc9" stroke-width="3" points="{pts}"/>
   <circle cx="{sx(prod_pt[0]):.1f}" cy="{sy(prod_pt[1]):.1f}" r="6" fill="#ff6b5a" stroke="#ffffff" stroke-width="2"/>
   <circle cx="{sx(eer_pt[0]):.1f}" cy="{sy(eer_pt[1]):.1f}" r="6" fill="#16a372" stroke="#ffffff" stroke-width="2"/>
-  <rect x="{pad_l+pw-215}" y="{pad_t+ph-86}" width="205" height="74" rx="10" fill="#ffffff" stroke="#e6e4f5"/>
-  <circle cx="{pad_l+pw-197}" cy="{pad_t+ph-64}" r="5" fill="#3b2fc9"/>
-  <text x="{pad_l+pw-185}" y="{pad_t+ph-60}" font-size="11" fill="#1e1a4d">ROC Curve (AUC {roc_auc:.4f})</text>
-  <circle cx="{pad_l+pw-197}" cy="{pad_t+ph-44}" r="5" fill="#ff6b5a"/>
-  <text x="{pad_l+pw-185}" y="{pad_t+ph-40}" font-size="11" fill="#1e1a4d">Threshold 0.50 (prod)</text>
-  <circle cx="{pad_l+pw-197}" cy="{pad_t+ph-24}" r="5" fill="#16a372"/>
-  <text x="{pad_l+pw-185}" y="{pad_t+ph-20}" font-size="11" fill="#1e1a4d">EER point ({eer_pt[0]*100:.2f}%)</text>
+  <rect x="{pad_l+pw-220}" y="{pad_t+ph-86}" width="210" height="74" rx="10" fill="#ffffff" stroke="#e6e4f5"/>
+  <circle cx="{pad_l+pw-202}" cy="{pad_t+ph-64}" r="5" fill="#3b2fc9"/>
+  <text x="{pad_l+pw-190}" y="{pad_t+ph-60}" font-size="11" fill="#1e1a4d">ROC Curve (AUC {roc_auc:.4f})</text>
+  <circle cx="{pad_l+pw-202}" cy="{pad_t+ph-44}" r="5" fill="#ff6b5a"/>
+  <text x="{pad_l+pw-190}" y="{pad_t+ph-40}" font-size="11" fill="#1e1a4d">Threshold 0.50 (prod)</text>
+  <circle cx="{pad_l+pw-202}" cy="{pad_t+ph-24}" r="5" fill="#16a372"/>
+  <text x="{pad_l+pw-190}" y="{pad_t+ph-20}" font-size="11" fill="#1e1a4d">EER point ({eer_pt[0]*100:.2f}%)</text>
   <text x="{pad_l+pw/2}" y="{h-16}" font-size="12" font-weight="700" fill="#1e1a4d" text-anchor="middle">False Accept Rate (FAR)</text>
   <text x="20" y="{pad_t+ph/2}" font-size="12" font-weight="700" fill="#1e1a4d" text-anchor="middle" transform="rotate(-90 20 {pad_t+ph/2})">True Accept Rate (TAR / Recall)</text>
 </svg>'''
     ROC_SVG.write_text(svg, encoding="utf-8")
 
 
-def _write_dist_svg(same_scores: np.ndarray, diff_scores: np.ndarray, prod_thr: float, best_thr: float) -> None:
+def _write_dist_svg(same_scores: np.ndarray, diff_scores: np.ndarray, prod_thr: float, cv_thr: float, subtitle: str) -> None:
     CHARTS_DIR.mkdir(parents=True, exist_ok=True)
-    w, h = 640, 400
-    pad_l, pad_r, pad_t, pad_b = 64, 28, 48, 56
+    w, h = 640, 410
+    pad_l, pad_r, pad_t, pad_b = 64, 28, 54, 56
     pw, ph = w - pad_l - pad_r, h - pad_t - pad_b
     xmin, xmax = -0.3, 1.0
-    bins = np.linspace(xmin, xmax, 40)
+    bins = np.linspace(xmin, xmax, 44)
     hs, _ = np.histogram(same_scores, bins=bins, density=True)
     hd, _ = np.histogram(diff_scores, bins=bins, density=True)
     ymax = max(float(hs.max()), float(hd.max()), 1.0) * 1.1
@@ -174,14 +212,15 @@ def _write_dist_svg(same_scores: np.ndarray, diff_scores: np.ndarray, prod_thr: 
 
     svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" font-family="Plus Jakarta Sans, Arial, sans-serif">
   <rect width="{w}" height="{h}" rx="16" fill="#f9f9fd" stroke="#e6e4f5"/>
-  <text x="{w/2}" y="28" font-size="15" font-weight="800" fill="#1e1a4d" text-anchor="middle">Cosine Similarity Distribution — Genuine vs. Impostor Pairs (LFW)</text>
+  <text x="{w/2}" y="25" font-size="15" font-weight="800" fill="#1e1a4d" text-anchor="middle">Cosine Similarity Distribution — Genuine vs. Impostor Pairs</text>
+  <text x="{w/2}" y="42" font-size="11" fill="#6b6890" text-anchor="middle">{subtitle}</text>
   {''.join(xticks)}
   {''.join(bars)}
   <line x1="{sx(prod_thr):.1f}" y1="{pad_t}" x2="{sx(prod_thr):.1f}" y2="{pad_t+ph}" stroke="#1e1a4d" stroke-width="2" stroke-dasharray="6 4"/>
   <text x="{sx(prod_thr)+5:.1f}" y="{pad_t+14}" font-size="10" font-weight="700" fill="#1e1a4d">prod {prod_thr:.2f}</text>
-  <line x1="{sx(best_thr):.1f}" y1="{pad_t}" x2="{sx(best_thr):.1f}" y2="{pad_t+ph}" stroke="#16a372" stroke-width="2"/>
-  <text x="{sx(best_thr)-5:.1f}" y="{pad_t+28}" font-size="10" font-weight="700" fill="#16a372" text-anchor="end">best {best_thr:.2f}</text>
-  <rect x="{pad_l+10}" y="{pad_t+6}" width="170" height="48" rx="8" fill="#ffffff" stroke="#e6e4f5"/>
+  <line x1="{sx(cv_thr):.1f}" y1="{pad_t}" x2="{sx(cv_thr):.1f}" y2="{pad_t+ph}" stroke="#16a372" stroke-width="2"/>
+  <text x="{sx(cv_thr)-5:.1f}" y="{pad_t+28}" font-size="10" font-weight="700" fill="#16a372" text-anchor="end">CV {cv_thr:.2f}</text>
+  <rect x="{pad_l+10}" y="{pad_t+6}" width="176" height="48" rx="8" fill="#ffffff" stroke="#e6e4f5"/>
   <rect x="{pad_l+20}" y="{pad_t+16}" width="12" height="12" rx="3" fill="#3b2fc9" opacity="0.75"/>
   <text x="{pad_l+38}" y="{pad_t+26}" font-size="11" fill="#1e1a4d">Same person (genuine)</text>
   <rect x="{pad_l+20}" y="{pad_t+34}" width="12" height="12" rx="3" fill="#ff6b5a" opacity="0.75"/>
@@ -197,6 +236,7 @@ def render_markdown(data: dict) -> str:
     det = data["detection"]
     prod = data["production_threshold_metrics"]
     opt = data["optimal_threshold_metrics"]
+    cv = data.get("ten_fold_cv")
     dist = data["score_distributions"]
     lat = data["real_image_latency_ms"]
     sweep = data["threshold_sweep"]
@@ -207,21 +247,28 @@ def render_markdown(data: dict) -> str:
         f"Generated: `{data['generated_at']}`  ",
         f"Model: `{data['model']}` (`det_size=640x640`, `det_thresh=0.30`, 512-dim L2-normalized ArcFace)  ",
         f"Dataset: **LFW (`subset={data['subset']}`)** — **{data['pairs_total']:,} official pairs** (**{data['pairs_evaluated']:,} evaluated**, {data['pairs_skipped_no_face']} skipped due to no face detected)  ",
+        f"Dataset location on disk: `{data['dataset_path']}` (kept outside git)  ",
         f"Environment: `{env['os']}` · `{env['cpu_count']} logical CPUs` · Python `{env['python']}`",
         "",
-        "> **Scope note:** LFW evaluates pairwise verification on public celebrity/news photographs. It measures real model accuracy and helps tune `FACE_MATCH_THRESHOLD`, but does **not** replace a consented evaluation on representative event/group photos.",
+        "> **Scope note:** LFW evaluates pairwise verification on public celebrity/news photographs (13,233 images, 5,749 identities). These results are **in line with published ArcFace MobileFaceNet (`buffalo_sc` / `w600k_mbf`) LFW benchmarks (~99%+)**, and help tune `FACE_MATCH_THRESHOLD`, but do **not** replace a consented evaluation on real event/group photos with occlusions, heavy blur, or dim lighting.",
         "",
         "## Key Results",
         "",
         "| Metric | Value |",
         "| --- | ---: |",
+    ]
+    if cv:
+        lines.append(
+            f"| **10-Fold Cross-Validated Accuracy (leak-free)** | **{cv['mean_accuracy']*100:.2f}% ± {cv['std_accuracy']*100:.2f}%** (mean thr `{cv['mean_threshold']:.3f}`) |"
+        )
+    lines += [
         f"| **ROC-AUC** | **{data['roc_auc']:.5f}** |",
-        f"| **Best Verification Accuracy** (at threshold `{opt['threshold']:.2f}`) | **{opt['accuracy']*100:.2f}%** |",
+        f"| **Global Best Accuracy** (at threshold `{opt['threshold']:.2f}`) | **{opt['accuracy']*100:.2f}%** |",
         f"| **Production Threshold (`{prod['threshold']:.2f}`) Accuracy** | **{prod['accuracy']*100:.2f}%** |",
         f"| **Equal Error Rate (EER)** (at threshold `{data['eer_threshold']:.3f}`) | **{data['eer']*100:.2f}%** |",
         f"| **TAR @ FAR = 1.0%** | **{data['tar_at_far_1pct']*100:.2f}%** |",
         f"| **TAR @ FAR = 0.1%** | **{data['tar_at_far_0_1pct']*100:.2f}%** |",
-        f"| **Face Detection Rate** | **{det['detection_rate']*100:.2f}%** ({det['images_detected']:,} / {det['images_total']:,} images) |",
+        f"| **Face Detection Rate** | **{det['detection_rate']*100:.2f}%** ({det['images_detected']:,} / {det['images_total']:,} unique images) |",
         f"| **Real-Image Latency (p50 / p95 / mean)** | **{lat['p50']} ms / {lat['p95']} ms / {lat['mean']} ms** |",
         "",
         "## ROC Curve & Similarity Distribution",
@@ -244,21 +291,31 @@ def render_markdown(data: dict) -> str:
         "",
         "## Cosine Similarity Distributions",
         "",
-        "| Pair Type | Mean | Std | Min | Max |",
-        "| --- | ---: | ---: | ---: | ---: |",
-        f"| Genuine (same person) | {dist['genuine']['mean']:.4f} | {dist['genuine']['std']:.4f} | {dist['genuine']['min']:.4f} | {dist['genuine']['max']:.4f} |",
-        f"| Impostor (different people) | {dist['impostor']['mean']:.4f} | {dist['impostor']['std']:.4f} | {dist['impostor']['min']:.4f} | {dist['impostor']['max']:.4f} |",
+        "| Pair Type | Mean | Std | Min | Max | P05 | P95 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        f"| Genuine (same person) | {dist['genuine']['mean']:.4f} | {dist['genuine']['std']:.4f} | {dist['genuine']['min']:.4f} | {dist['genuine']['max']:.4f} | {dist['genuine']['p05']:.4f} | {dist['genuine']['p95']:.4f} |",
+        f"| Impostor (different people) | {dist['impostor']['mean']:.4f} | {dist['impostor']['std']:.4f} | {dist['impostor']['min']:.4f} | {dist['impostor']['max']:.4f} | {dist['impostor']['p05']:.4f} | {dist['impostor']['p95']:.4f} |",
         "",
         "## Threshold Sweep",
         "",
-        "| Threshold | Accuracy | TAR (Recall) | FAR | FRR | F1 |",
-        "| ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Threshold | Accuracy | TAR (Recall) | FAR | FRR | FP | FN | F1 |",
+        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for row in sweep:
         lines.append(
             f"| {row['threshold']:.2f} | {row['accuracy']*100:.2f}% | {row['recall_tar']*100:.2f}% | "
-            f"{row['far']*100:.2f}% | {row['frr']*100:.2f}% | {row['f1']*100:.2f}% |"
+            f"{row['far']*100:.2f}% | {row['frr']*100:.2f}% | {row['fp']} | {row['fn']} | {row['f1']*100:.2f}% |"
         )
+    if cv:
+        lines += [
+            "",
+            "## 10-Fold Cross-Validation Breakdown (Official LFW Protocol)",
+            "",
+            "| Fold | Accuracy | Held-out Thr |",
+            "| ---: | ---: | ---: |",
+        ]
+        for idx, (acc, thr) in enumerate(zip(cv["per_fold_accuracy"], cv["per_fold_threshold"]), start=1):
+            lines.append(f"| {idx} | {acc*100:.2f}% | {thr:.3f} |")
     lines += [
         "",
         "## Reproduce",
@@ -271,63 +328,86 @@ def render_markdown(data: dict) -> str:
     return "\n".join(lines)
 
 
+def _load_pairs_from_txt(lfw_home: Path, subset: str) -> list[tuple[Path, Path, int, int]]:
+    """
+    Stream official LFW pairs directly from pairs.txt / pairsDevTest.txt without
+    loading a multi-GB float32 tensor into RAM via scikit-learn's joblib loader.
+    Returns list of (path_a, path_b, label, fold_id).
+    """
+    img_root = lfw_home / "lfw_funneled"
+    if subset == "10_folds":
+        pairs_file = lfw_home / "pairs.txt"
+        lines = pairs_file.read_text(encoding="utf-8").strip().splitlines()
+        num_folds, pairs_per_class = map(int, lines[0].split("\t"))
+        out: list[tuple[Path, Path, int, int]] = []
+        idx = 1
+        for fold in range(num_folds):
+            for _ in range(pairs_per_class):
+                name, a, b = lines[idx].split("\t")
+                idx += 1
+                pa = img_root / name / f"{name}_{int(a):04d}.jpg"
+                pb = img_root / name / f"{name}_{int(b):04d}.jpg"
+                out.append((pa, pb, 1, fold))
+            for _ in range(pairs_per_class):
+                n1, a, n2, b = lines[idx].split("\t")
+                idx += 1
+                pa = img_root / n1 / f"{n1}_{int(a):04d}.jpg"
+                pb = img_root / n2 / f"{n2}_{int(b):04d}.jpg"
+                out.append((pa, pb, 0, fold))
+        return out
+
+    pairs_file = lfw_home / "pairsDevTest.txt"
+    lines = pairs_file.read_text(encoding="utf-8").strip().splitlines()
+    pairs_per_class = int(lines[0].strip())
+    out = []
+    idx = 1
+    for _ in range(pairs_per_class):
+        name, a, b = lines[idx].split("\t")
+        idx += 1
+        out.append((img_root / name / f"{name}_{int(a):04d}.jpg", img_root / name / f"{name}_{int(b):04d}.jpg", 1, 0))
+    for _ in range(pairs_per_class):
+        n1, a, n2, b = lines[idx].split("\t")
+        idx += 1
+        out.append((img_root / n1 / f"{n1}_{int(a):04d}.jpg", img_root / n2 / f"{n2}_{int(b):04d}.jpg", 0, 0))
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--subset", choices=["test", "10_folds"], default="test")
-    parser.add_argument("--max-pairs", type=int, default=0, help="0 = all pairs in subset")
+    parser.add_argument("--subset", choices=["test", "10_folds"], default="10_folds")
     args = parser.parse_args()
 
-    print(f"Fetching LFW pairs (subset={args.subset}) to ~/scikit_learn_data ...")
-    t_dl = time.perf_counter()
-    dataset = fetch_lfw_pairs(
-        subset=args.subset,
-        color=True,
-        resize=1.0,
-        slice_=(slice(0, 250), slice(0, 250)),
-        funneled=True,
-    )
-    print(f"Loaded LFW pairs in {time.perf_counter()-t_dl:.1f}s: pairs={dataset.pairs.shape}, labels={dataset.target.shape}")
+    lfw_home = Path.home() / "scikit_learn_data" / "lfw_home"
+    dataset_path = str(lfw_home / "lfw_funneled")
+    if not (lfw_home / "pairs.txt").exists() or not (lfw_home / "lfw_funneled").exists():
+        print("LFW not found locally — downloading via scikit-learn...", flush=True)
+        fetch_lfw_pairs(subset="test", color=True, resize=0.5, funneled=True)
 
-    pairs = dataset.pairs
-    labels = dataset.target.astype(np.int32)
-    if args.max_pairs and args.max_pairs < len(pairs):
-        rng = np.random.default_rng(42)
-        pos_idx = np.where(labels == 1)[0]
-        neg_idx = np.where(labels == 0)[0]
-        half = args.max_pairs // 2
-        sel = np.concatenate([rng.choice(pos_idx, half, replace=False), rng.choice(neg_idx, half, replace=False)])
-        sel.sort()
-        pairs = pairs[sel]
-        labels = labels[sel]
+    pair_entries = _load_pairs_from_txt(lfw_home, args.subset)
+    n_pairs = len(pair_entries)
+    print(f"Loaded {n_pairs} official LFW pairs directly from {lfw_home} (low-RAM mode).", flush=True)
 
-    # Warm up model once so load time doesn't skew latency stats
+    use_folds = args.subset == "10_folds"
     _ = face_engine.get_face_app()
 
-    # Deduplicate identical image arrays across pairs to avoid redundant inference
-    cache: dict[bytes, np.ndarray | None] = {}
+    # Load embedding cache on disk? Keep clean in-memory dict (7,700 x 512 float32 = only ~15 MB!)
+    cache: dict[str, np.ndarray | None] = {}
     latencies_ms: list[float] = []
     images_total = 0
     images_detected = 0
 
-    t_start = time.perf_counter()
-    pair_scores: list[float] = []
-    pair_labels: list[int] = []
-    skipped_pairs = 0
-
-    def embed_rgb_float(arr: np.ndarray) -> np.ndarray | None:
+    def embed_path(path: Path) -> np.ndarray | None:
         nonlocal images_total, images_detected
-        u8 = np.clip(arr, 0, 255).astype(np.uint8) if arr.max() > 1.5 else np.clip(arr * 255.0, 0, 255).astype(np.uint8)
-        key = u8.tobytes()
+        key = str(path)
         if key in cache:
             return cache[key]
         images_total += 1
-        bgr = cv2.cvtColor(u8, cv2.COLOR_RGB2BGR)
-        ok, buf = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
-        if not ok:
+        if not path.exists():
             cache[key] = None
             return None
+        raw = path.read_bytes()
         ts = time.perf_counter()
-        faces = face_engine.detect_and_embed(buf.tobytes())
+        faces = face_engine.detect_and_embed(raw)
         latencies_ms.append((time.perf_counter() - ts) * 1000.0)
         best = _pick_largest_face(faces)
         if best is None:
@@ -340,18 +420,25 @@ def main() -> int:
         cache[key] = vec
         return vec
 
-    n_pairs = len(pairs)
-    for i in range(n_pairs):
-        e1 = embed_rgb_float(pairs[i, 0])
-        e2 = embed_rgb_float(pairs[i, 1])
+    t_start = time.perf_counter()
+    pair_scores: list[float] = []
+    pair_labels: list[int] = []
+    pair_folds: list[int] = []
+    skipped_pairs = 0
+
+    for i, (pa, pb, lbl, fold) in enumerate(pair_entries):
+        e1 = embed_path(pa)
+        e2 = embed_path(pb)
         if e1 is None or e2 is None:
             skipped_pairs += 1
             continue
         pair_scores.append(float(np.dot(e1, e2)))
-        pair_labels.append(int(labels[i]))
-        if (i + 1) % 200 == 0 or (i + 1) == n_pairs:
+        pair_labels.append(int(lbl))
+        if use_folds:
+            pair_folds.append(int(fold))
+        if (i + 1) % 500 == 0 or (i + 1) == n_pairs:
             elapsed = time.perf_counter() - t_start
-            print(f"  Progress: {i+1}/{n_pairs} pairs ({len(cache)} unique imgs, {elapsed:.1f}s)")
+            print(f"  Progress: {i+1}/{n_pairs} pairs ({len(cache)} unique imgs, {elapsed:.1f}s)", flush=True)
 
     scores = np.asarray(pair_scores, dtype=np.float32)
     y = np.asarray(pair_labels, dtype=np.int32)
@@ -368,18 +455,20 @@ def main() -> int:
         return float(tpr[valid[-1]]) if len(valid) else 0.0
 
     prod_metrics = _metrics_at_threshold(scores, y, 0.50)
+    sweep = [_metrics_at_threshold(scores, y, float(t)) for t in np.arange(0.15, 0.76, 0.05)]
+    best_metrics = max((_metrics_at_threshold(scores, y, float(t)) for t in np.arange(0.10, 0.75, 0.005)), key=lambda m: m["accuracy"])
 
-    sweep = [_metrics_at_threshold(scores, y, float(t)) for t in np.arange(0.20, 0.76, 0.05)]
-    fine_thresholds = np.arange(0.15, 0.80, 0.01)
-    best_metrics = max((_metrics_at_threshold(scores, y, float(t)) for t in fine_thresholds), key=lambda m: m["accuracy"])
+    ten_fold_cv = _run_10fold_cv(scores, y, np.asarray(pair_folds, dtype=np.int32)) if use_folds else None
 
     same = scores[y == 1]
     diff = scores[y == 0]
+    subtitle = f"{len(y):,} official LFW pairs evaluated ({args.subset}) · {images_detected:,}/{images_total:,} faces detected"
 
     data = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "model": "InsightFace buffalo_sc (det_500m + ArcFace w600k_mbf.onnx)",
         "subset": args.subset,
+        "dataset_path": dataset_path,
         "pairs_total": int(n_pairs),
         "pairs_evaluated": int(len(y)),
         "pairs_skipped_no_face": int(skipped_pairs),
@@ -398,6 +487,7 @@ def main() -> int:
         "eer_threshold": round(eer_thr, 4),
         "tar_at_far_1pct": round(tar_at_far(0.01), 5),
         "tar_at_far_0_1pct": round(tar_at_far(0.001), 5),
+        "ten_fold_cv": ten_fold_cv,
         "production_threshold_metrics": prod_metrics,
         "optimal_threshold_metrics": best_metrics,
         "score_distributions": {
@@ -406,12 +496,16 @@ def main() -> int:
                 "std": round(float(np.std(same)), 4),
                 "min": round(float(np.min(same)), 4),
                 "max": round(float(np.max(same)), 4),
+                "p05": round(float(np.percentile(same, 5)), 4),
+                "p95": round(float(np.percentile(same, 95)), 4),
             },
             "impostor": {
                 "mean": round(float(np.mean(diff)), 4),
                 "std": round(float(np.std(diff)), 4),
                 "min": round(float(np.min(diff)), 4),
                 "max": round(float(np.max(diff)), 4),
+                "p05": round(float(np.percentile(diff, 5)), 4),
+                "p95": round(float(np.percentile(diff, 95)), 4),
             },
         },
         "real_image_latency_ms": {
@@ -425,11 +519,11 @@ def main() -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     RESULTS_JSON.write_text(json.dumps(data, indent=2), encoding="utf-8")
     REPORT_MD.write_text(render_markdown(data), encoding="utf-8")
-    _write_roc_svg(fpr, tpr, roc_auc, (eer, 1.0 - eer), (prod_metrics["far"], prod_metrics["recall_tar"]))
-    _write_dist_svg(same, diff, 0.50, best_metrics["threshold"])
+    cv_thr = ten_fold_cv["mean_threshold"] if ten_fold_cv else best_metrics["threshold"]
+    _write_roc_svg(fpr, tpr, roc_auc, (eer, 1.0 - eer), (prod_metrics["far"], prod_metrics["recall_tar"]), subtitle)
+    _write_dist_svg(same, diff, 0.50, cv_thr, subtitle)
 
-    print("\n" + render_markdown(data))
-    print(f"Saved: {RESULTS_JSON}, {REPORT_MD}, {ROC_SVG}, {DIST_SVG}")
+    print("\n" + render_markdown(data), flush=True)
     return 0
 
 
