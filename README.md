@@ -119,12 +119,36 @@ Measured with [`backend/benchmarks/benchmark.py`](backend/benchmarks/benchmark.p
 | 500 KB (typical phone photo) | 0.652 | 748.9 | 0.654 | 746.3 | ✅ |
 | 2 MB (high-res photo) | 6.268 | 319.1 | 6.993 | 286.0 | ✅ |
 
-> **Scope note:** These are runtime/throughput micro-benchmarks on synthetic inputs. Production recognition accuracy metrics (FAR/FRR/TAR@FAR) require evaluation on a consented, representative event photo dataset before high-stakes use.
+### 4. Real-Face Verification Accuracy (LFW Official Test Set)
+
+Evaluated with [`backend/benchmarks/lfw_accuracy_benchmark.py`](backend/benchmarks/lfw_accuracy_benchmark.py) on PICPING's production pipeline (**InsightFace `buffalo_sc`**: SCRFD `det_500m` + ArcFace `w600k_mbf.onnx`, `det_size=640x640`, `det_thresh=0.30`) across **1,000 official LFW test pairs** (**992 evaluated**, 8 skipped with no face detected). Full report: [`benchmarks/ACCURACY_REPORT.md`](benchmarks/ACCURACY_REPORT.md) · [`benchmarks/accuracy_results.json`](benchmarks/accuracy_results.json).
+
+| Metric | Production (`0.50`) | Tuned (`0.40`) | Optimal (`0.25`) |
+| --- | ---: | ---: | ---: |
+| **ROC-AUC** | **0.99539** | **0.99539** | **0.99539** |
+| **Verification Accuracy** | **93.65%** | **98.08%** | **99.19%** |
+| **Recall / TAR** | 87.27% | 96.16% | 98.38% |
+| **FAR (False Accept Rate)** | 0.00% | 0.00% | 0.00% |
+| **FRR (False Reject Rate)** | 12.73% | 3.84% | 1.62% |
+| **F1 Score** | 93.20% | 98.04% | 99.19% |
+
+- **Equal Error Rate (EER):** **1.41%** (at threshold `0.194`)
+- **TAR @ FAR = 1.0% / 0.1%:** **98.38%** / **98.38%**
+- **Face Detection Rate:** **99.61%** (1,543 / 1,549 images)
+- **Cosine Similarity Separation:** genuine mean **0.6159** (±0.1276) vs. impostor mean **0.0037** (±0.0691, max `0.2358`)
+- **Real-Image End-to-End Latency (CPU):** **146.42 ms median (p50)** · 171.68 ms mean · 311.96 ms p95
+
+| ROC Curve | Genuine vs. Impostor Distribution |
+| :---: | :---: |
+| ![PICPING LFW ROC Curve](docs/benchmarks/roc_curve.svg) | ![PICPING LFW Score Distribution](docs/benchmarks/score_distribution.svg) |
+
+> **Scope note:** LFW measures pairwise verification on public celebrity/news photographs (dataset downloaded outside git to `~/scikit_learn_data`). It provides strong empirical threshold guidance (`FACE_MATCH_THRESHOLD=0.35–0.40` cuts missed matches vs `0.50` while keeping a wide impostor margin), but does **not** replace evaluation on a consented event/group photo set.
 
 Reproduce locally:
 
 ```powershell
 backend\venv\Scripts\python.exe backend/benchmarks/benchmark.py
+backend\venv\Scripts\python.exe backend/benchmarks/lfw_accuracy_benchmark.py --subset test
 ```
 
 ---
