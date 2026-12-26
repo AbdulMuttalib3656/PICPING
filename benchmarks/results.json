@@ -1,0 +1,103 @@
+{
+  "generated_at": "2026-12-26T10:02:10+00:00",
+  "environment": {
+    "os": "Windows 10",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 78 Stepping 3, GenuineIntel",
+    "cpu_count": 4,
+    "python": "3.13.5"
+  },
+  "onnx_face_embedding": {
+    "available": true,
+    "model_file": "frontend/assets/models/w600k_mbf.onnx",
+    "model_size_mb": 12.99,
+    "input_name": "input.1",
+    "input_shape": [
+      "None",
+      3,
+      112,
+      112
+    ],
+    "output_shape": [
+      1,
+      512
+    ],
+    "embedding_dim": 512,
+    "provider": "CPUExecutionProvider",
+    "threads": 2,
+    "warmup_runs": 5,
+    "measured_runs": 30,
+    "load_time_ms": 611.65,
+    "mean_ms": 83.38,
+    "p50_ms": 61.05,
+    "p95_ms": 219.09,
+    "p99_ms": 273.65,
+    "min_ms": 36.35,
+    "max_ms": 280.88,
+    "throughput_faces_per_sec": 11.99,
+    "determinism_cosine": 1.0
+  },
+  "cosine_matching": [
+    {
+      "gallery_size": 10,
+      "mean_ms": 0.0677,
+      "p95_ms": 0.1191,
+      "comparisons_per_sec": 147645
+    },
+    {
+      "gallery_size": 100,
+      "mean_ms": 0.0238,
+      "p95_ms": 0.0282,
+      "comparisons_per_sec": 4196753
+    },
+    {
+      "gallery_size": 1000,
+      "mean_ms": 0.1506,
+      "p95_ms": 0.2301,
+      "comparisons_per_sec": 6640899
+    },
+    {
+      "gallery_size": 10000,
+      "mean_ms": 2.3009,
+      "p95_ms": 4.3238,
+      "comparisons_per_sec": 4346054
+    }
+  ],
+  "aes_256_gcm": {
+    "available": true,
+    "algorithm": "AES-256-GCM",
+    "wire_format": "12B nonce + ciphertext + 16B tag",
+    "results": [
+      {
+        "payload_label": "100 KB (compressed)",
+        "payload_bytes": 102400,
+        "overhead_bytes": 28,
+        "encrypt_mean_ms": 0.12,
+        "encrypt_mb_per_sec": 816.9,
+        "decrypt_mean_ms": 0.104,
+        "decrypt_mb_per_sec": 937.6,
+        "roundtrip_verified": true
+      },
+      {
+        "payload_label": "500 KB (typical phone photo)",
+        "payload_bytes": 512000,
+        "overhead_bytes": 28,
+        "encrypt_mean_ms": 0.652,
+        "encrypt_mb_per_sec": 748.9,
+        "decrypt_mean_ms": 0.654,
+        "decrypt_mb_per_sec": 746.3,
+        "roundtrip_verified": true
+      },
+      {
+        "payload_label": "2 MB (high-res photo)",
+        "payload_bytes": 2097152,
+        "overhead_bytes": 28,
+        "encrypt_mean_ms": 6.268,
+        "encrypt_mb_per_sec": 319.1,
+        "decrypt_mean_ms": 6.993,
+        "decrypt_mb_per_sec": 286.0,
+        "roundtrip_verified": true
+      }
+    ]
+  }
+}
