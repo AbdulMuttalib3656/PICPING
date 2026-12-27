@@ -44,6 +44,21 @@ def test_sliding_window_limiter_enforces_and_resets():
     assert lim.check("k1", now=61.0) == (True, 0)
 
 
+def test_default_face_match_threshold_is_035():
+    from app.core.config import Settings
+
+    s = Settings(
+        DATABASE_URL="postgresql://test:test@localhost:5432/test",
+        SUPABASE_URL="https://example.supabase.co",
+        SUPABASE_SERVICE_ROLE_KEY="test-key",
+        JWT_SECRET_KEY="test-secret",
+        _env_file=None,
+    )
+    assert s.FACE_MATCH_THRESHOLD == 0.35
+    env_example = open(os.path.join(BACKEND_DIR, ".env.example"), encoding="utf-8").read()
+    assert "FACE_MATCH_THRESHOLD=0.35" in env_example
+
+
 def test_enforce_rate_limit_raises_429():
     lim = rate_limit.SlidingWindowLimiter(max_requests=1, window_seconds=60)
     rate_limit.enforce_rate_limit(lim, "u1", "slow down")
