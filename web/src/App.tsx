@@ -751,7 +751,7 @@ export default function App() {
           )}
           <div className="status-pill">
             <span className="dot" />
-            {demoMode ? 'Demo workspace' : 'AES-256-GCM E2E'}
+            {demoMode ? 'Demo workspace' : 'AES-256-GCM storage'}
           </div>
           {user && (
             <button
@@ -833,7 +833,7 @@ export default function App() {
               <div className="privacy-mini">
                 <Lock size={16} />
                 <div>
-                  End-to-end encrypted
+                  Encrypted photo storage
                   <br />
                   <small>Room keys stay in your browser</small>
                 </div>
@@ -907,7 +907,7 @@ export default function App() {
                 </div>
                 <div>
                   <b>Your photos, your keys</b>
-                  <small>Zero plaintext stored on server</small>
+                  <small>Web sends photo in RAM to detect faces</small>
                 </div>
               </div>
             </div>
@@ -1062,7 +1062,7 @@ export default function App() {
 
             <div className="hero-strip">
               <div>
-                <div className="hero-kicker">END-TO-END ENCRYPTED EVENT ROOMS</div>
+                <div className="hero-kicker">ENCRYPTED PHOTO STORAGE · SERVER-SIDE MATCHING</div>
                 <h2>
                   Every memory,
                   <br />
@@ -1098,7 +1098,7 @@ export default function App() {
                   </div>
                 </div>
                 <div className="float-chip chip-secure">
-                  <ShieldCheck size={13} /> Zero plaintext
+                  <ShieldCheck size={13} /> Encrypted blobs
                 </div>
                 <div className="float-chip chip-wifi">
                   <ScanFace size={13} /> 512-d ArcFace
@@ -1248,10 +1248,13 @@ export default function App() {
                 <div className="side-note-icon">
                   <Lock size={20} />
                 </div>
-                <h3>Zero-knowledge storage</h3>
+                <h3>Invite-only random room keys</h3>
                 <p>
-                  Your room&apos;s encryption key is generated locally in your browser using the Web
-                  Crypto API and is never transmitted to the server.
+                  Your room&apos;s random 256-bit key is generated in your browser via Web Crypto
+                  and shared only in the invite URI fragment. Note: when automatic matching is on,
+                  web uploads send unencrypted photos to the server in RAM to compute embeddings
+                  before discarding them, and the server stores 512-dim face embeddings for
+                  matching.
                 </p>
                 <div className="note-line">
                   <ShieldCheck size={15} /> 12-byte random nonce per photo
@@ -1345,7 +1348,7 @@ export default function App() {
                 </p>
               </div>
               <span className="event-status big">
-                <span className="dot" /> E2E Active
+                <span className="dot" /> Encrypted storage
               </span>
               <button className="btn secondary" onClick={() => setView('dashboard')}>
                 <ArrowLeft size={14} /> Rooms
@@ -1465,7 +1468,7 @@ export default function App() {
                             <ScanFace size={12} /> {Math.round(p.similarity_score * 100)}% match
                           </span>
                           <span className="enc-pill">
-                            <Lock size={11} /> E2E
+                            <Lock size={11} /> AES-GCM
                           </span>
                         </div>
                       </article>
@@ -1510,9 +1513,10 @@ export default function App() {
                       onChange={(e) => setMatchBeforeEncrypt(e.target.checked)}
                     />
                     <span>
-                      Enable automatic face matching for this upload (recommended). Face vectors are
-                      computed in temporary memory and discarded immediately — only the encrypted
-                      photo is saved.
+                      Enable automatic face matching for this upload (recommended). This sends
+                      the unencrypted photo to the server temporarily in RAM to compute 512-dim
+                      face embeddings, then discards it; only the AES-256-GCM encrypted photo is
+                      stored.
                     </span>
                   </label>
                   <button
@@ -1834,7 +1838,8 @@ export default function App() {
       <footer className="footer">
         <span>© PICPING · Your face. Your photos.</span>
         <span>
-          <Lock size={12} /> Client-side AES-256-GCM · ArcFace 512-d
+          <Lock size={12} /> Client-side AES-256-GCM storage · Server-side matching · Non-commercial
+          research model
         </span>
       </footer>
     </div>

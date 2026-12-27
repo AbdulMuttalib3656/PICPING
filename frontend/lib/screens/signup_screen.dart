@@ -141,7 +141,7 @@ class _SignupScreenState extends State<SignupScreen>
             .animate().fadeIn(delay: 100.ms).slideY(begin: 0.3),
         const SizedBox(height: 8),
         Text(
-          'Your photos are encrypted on your device.\nWe can\'t see them.',
+          'Stored photos are encrypted on your device.\nFace embeddings are stored on the server for matching.',
           style: AppTheme.subheading,
         ).animate().fadeIn(delay: 200.ms).slideY(begin: 0.3),
       ],

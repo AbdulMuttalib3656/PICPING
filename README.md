@@ -4,12 +4,12 @@
 
 <h1 align="center">PICPING</h1>
 <p align="center">
-  <b>Your face. Your photos. Privately.</b><br />
-  Privacy-first, end-to-end encrypted face-matching photo sharing for events — built with FastAPI, pgvector, Supabase Storage, React + Vite (Web), and Flutter (Android / iOS).
+  <b>Your face. Your photos.</b><br />
+  Face-matching photo sharing for events with client-side AES-256-GCM encrypted photo storage and server-side embedding matching — built with FastAPI, pgvector, Supabase Storage, React + Vite (Web), and Flutter (Android / iOS).
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-2.1.0-3B2FC9" />
+  <img alt="Version" src="https://img.shields.io/badge/version-2.2.0-3B2FC9" />
   <img alt="Encryption" src="https://img.shields.io/badge/encryption-AES--256--GCM-16A372" />
   <img alt="Model" src="https://img.shields.io/badge/embeddings-ArcFace%20512--d-FF6B5A" />
   <img alt="Web" src="https://img.shields.io/badge/web-React%20%2B%20Vite-3B2FC9" />
@@ -20,17 +20,22 @@
 
 ## Overview
 
-**PICPING** solves the event-album problem without sacrificing privacy. An organizer creates an encrypted event room and shares a 6-digit code (or a QR / invite URI carrying the AES-256 room key in the `#fragment`). Guests consent to face matching and enroll their face profile. Every uploaded photo is encrypted **on the uploader's device** with AES-256-GCM before leaving the phone or browser, stored as ciphertext in a **private** Supabase Storage bucket, and matched solely through L2-normalized 512-dim ArcFace cosine similarity. Each participant only ever sees the photos they appear in.
+**PICPING** helps event guests find the photos they appear in without scrolling through an entire album. An organizer creates a room with a cryptographically random 6-digit code (`secrets.randbelow`) and shares the room's random 256-bit key only via invite link (`picping://join#code=XXXXXX&key=BASE64URL`) or QR code. Stored photo blobs in Supabase Storage are encrypted client-side with AES-256-GCM, and matching runs server-side using L2-normalized 512-dim ArcFace cosine similarity (`FACE_MATCH_THRESHOLD=0.35`).
+
+> **Important privacy & licensing disclosures**
+> - **Not zero-knowledge / not full E2E encryption:** The server **stores each user's 512-dim face embeddings** in Postgres for server-side matching. During **enrollment** (web and mobile), live selfie frames are sent unencrypted to the server to verify head poses and extract embeddings in RAM before discarding the images. When **automatic matching is enabled on the web app**, unencrypted event photos are sent to the server temporarily in RAM for face detection before the browser encrypts and uploads the ciphertext.
+> - **Non-commercial model license:** InsightFace pretrained models (`buffalo_sc` / `w600k_mbf.onnx`) are licensed for **non-commercial research use only**. Do not use them in commercial products without obtaining appropriate model rights or replacing the model.
 
 ### Key Features
 
-- **Client-side AES-256-GCM encryption** (`[12-byte random nonce] + [ciphertext] + [16-byte GCM tag]`) shared across both Flutter and Web (Web Crypto API) with identical wire format.
-- **Zero-knowledge key distribution** via QR code or URI fragment (`picping://join#code=XXXXXX&key=BASE64URL`), which browsers never transmit in HTTP requests. Legacy `facelinkai://` invite URIs remain supported.
-- **Multi-angle ArcFace 512-d embeddings** (`w600k_mbf.onnx` on-device via ONNX Runtime + Google ML Kit detection on mobile; InsightFace `buffalo_sc` fallback for RAM-only enrollment on the backend).
-- **Server-enforced consent & permissions**: joining a room or enrolling a face profile requires explicit `consent_accepted: true`; `creator_only` upload rules and user-scoped match queries are enforced by FastAPI.
-- **Full data lifecycle controls**: withdraw consent & leave any room (deletes membership and match records), delete individual photos (uploader or creator), delete face profile, or permanently delete account.
+- **Client-side AES-256-GCM encrypted storage** (`[12-byte random nonce] + [ciphertext] + [16-byte GCM tag]`) with identical wire format on Flutter and Web (Web Crypto API).
+- **Random invite-only room keys**: 256-bit CSPRNG keys generated on the creator's device and shared only via QR code or URI fragment (`picping://join#code=XXXXXX&key=BASE64URL`). Keys are **never** derived from the room ID or room code; a device without the key must import the invite link or scan the QR code.
+- **Mobile 5-point ArcFace alignment**: Flutter aligns detected faces using 5 ML Kit landmarks to the exact InsightFace `arcface_dst` 112×112 template before running `w600k_mbf.onnx` (verified parity cosine similarity `min=0.999909`, `mean=0.999937` vs. old unaligned bbox crop `mean=0.390443` on `t1.jpg`).
+- **Live selfie challenge for enrollment**: raw embedding submission (`POST /face-profile`) has been removed. Enrollment requires a single-use, 120 s server-signed pose challenge (`GET /face-profile/challenge`) with 3+ distinct live frames (center + opposite left/right turns) of the same person.
+- **Abuse protections**: sliding-window rate limits on `POST /auth/login` and `POST /rooms/join`, CSPRNG 6-digit room codes (`secrets.randbelow`), and server-enforced consent & `creator_only` upload rules.
+- **Data lifecycle controls**: withdraw consent & leave any room (deletes membership and match records), delete individual photos (uploader or creator), delete face profile, or permanently delete account (cascades owned rooms/photos/matches).
 - **Offline peer-to-peer Nearby Sharing** (Android-only via Wi-Fi Direct, cleanly guarded on Web & iOS).
-- **Unified Web + Mobile UI**: modern indigo (`#3B2FC9`) / coral (`#FF6B5A`) glassmorphism design system across React + Vite Web and Flutter Mobile.
+- **Unified Web + Mobile UI**: indigo (`#3B2FC9`) / coral (`#FF6B5A`) theme across React + Vite Web and Flutter Mobile.
 
 ---
 
@@ -137,7 +142,7 @@ Evaluated with [`backend/benchmarks/lfw_accuracy_benchmark.py`](backend/benchmar
 - **TAR @ FAR = 1.0% / 0.1%:** **99.16%** / **98.80%**
 - **Face Detection Rate:** **99.83%** (`7,688 / 7,701` unique images)
 - **Cosine Similarity Separation:** genuine mean **0.6064** (±0.1261, P05 `0.3987`) vs. impostor mean **0.0047** (±0.0662, max **`0.3320`**)
-- **Real-Image End-to-End Latency (CPU):** **147.22 ms median (p50)** · 175.38 ms mean · 315.20 ms p95
+- **Real-Image Processing Latency (CPU):** **147.22 ms median (p50)** · 175.38 ms mean · 315.20 ms p95
 
 | ROC Curve | Genuine vs. Impostor Distribution |
 | :---: | :---: |
@@ -270,8 +275,9 @@ flutter build apk --release --dart-define=API_BASE_URL=https://your-backend.onre
 | `GET` | `/rooms/{room_id}/photos/stats` | JWT | Room summary counts & current user's match count |
 | `GET` | `/rooms/{room_id}/photos/mine` | JWT | Short-lived signed URLs for photos matched to the current user only |
 | `DELETE` | `/rooms/{room_id}/photos/{photo_id}` | JWT | Delete photo blob & matches (uploader or creator only) |
-| `POST` | `/face-profile/upload` | JWT | RAM-only multi-angle face enrollment (accepts 1+ valid frames) |
-| `POST` | `/face-profile` | JWT | Direct 512-d embedding enrollment |
+| `GET` | `/face-profile/challenge` | JWT | Issue short-lived single-use 3-pose live selfie challenge |
+| `POST` | `/face-profile/upload` | JWT | RAM-only live selfie challenge enrollment (min 3 distinct frames) |
+| `POST` | `/face-profile/detect-embeddings` | JWT | RAM-only face detection helper for web uploads (image discarded) |
 | `GET` | `/face-profile/status` | JWT | Enrollment status |
 | `DELETE` | `/face-profile` | JWT | Permanently delete face profile |
 
@@ -295,9 +301,12 @@ flutter build apk --release --dart-define=API_BASE_URL=https://your-backend.onre
 - Keep the Supabase Storage bucket **private** — all reads go through short-lived signed URLs.
 - Room encryption keys live on client devices and inside `#fragment` invite URIs.
 
-## Known Limitations
+## Known Limitations & Existing Rooms
 
-- Free-tier Render deployments sleep after inactivity (~30–60 s cold start on first request).
-- Nearby Wi-Fi Direct sharing is Android-only; Web and iOS display a friendly unsupported-platform notice.
-- On the Web client, photo encryption/decryption runs natively via Web Crypto AES-256-GCM; browser-side on-device face detection (WASM/WebGPU) is planned as a future enhancement — currently web uploads store encrypted blobs while mobile extracts 512-d ArcFace embeddings on-device prior to encryption.
-- Real-world biometric accuracy benchmarking on a consented event dataset is required before production claims.
+- **Web automatic matching touches plaintext in RAM:** The web app does not yet run an in-browser face model. When automatic matching is enabled, unencrypted photos are sent to the server to extract 512-dim embeddings in RAM and discarded; only AES-256-GCM ciphertext is stored.
+- **Stored biometric vectors:** The server stores 512-dim ArcFace embeddings in Postgres for server-side matching. Anyone with full DB access can see embeddings, metadata, and match graphs (though not photo plaintext without the random room key).
+- **Live selfie challenge limits:** Checking head-turn pose variation, distinct frame hashes, and identity consistency blocks static gallery uploads and raw embedding spoofing, but **cannot stop** high-resolution video replay, rotated printed photos, or deepfake/virtual-camera injection.
+- **In-memory abuse protections:** Rate limits and consumed challenge nonces live in process RAM (suited for single-instance free-tier Render `WEB_CONCURRENCY=1`). They reset on restart and are not shared across multiple replicas.
+- **Existing rooms created before random invite-only keys:** Old rooms that relied on the removed `SHA-256(room_id + room_code)` fallback can no longer derive their key. Existing photos were **not deleted**. Devices that already saved the key locally keep working; devices without it must import the original invite link/QR code.
+- **Model license:** InsightFace pretrained models (`buffalo_sc` / `w600k_mbf.onnx`) are for **non-commercial research use only**.
+- **Hosting limits:** Free-tier Render services sleep after inactivity (~30–60 s cold start). Nearby Wi-Fi Direct sharing is Android-only.

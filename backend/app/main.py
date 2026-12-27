@@ -12,10 +12,13 @@ from app.models import user, room, photo  # noqa: F401
 
 app = FastAPI(
     title="PICPING API",
-    description="Privacy-first face-matching photo sharing backend. "
-                "Photos are encrypted client-side with AES-256-GCM; the server stores and serves "
-                "encrypted blobs only and matches L2-normalized 512-dim ArcFace embeddings.",
-    version="2.1.0",
+    description="Face-matching photo sharing backend. Stored photo blobs are encrypted "
+                "client-side with AES-256-GCM using random invite-only room keys. "
+                "The server stores 512-dim ArcFace embeddings for server-side cosine matching; "
+                "web uploads and live selfie enrollment send unencrypted images to the server "
+                "for in-RAM face detection before discarding them. InsightFace pretrained models "
+                "are for non-commercial research use only.",
+    version="2.2.0",
 )
 
 app.add_middleware(
@@ -66,6 +69,6 @@ def health_check():
     return {
         "status": "ok",
         "app": "PICPING",
-        "version": "2.1.0",
+        "version": "2.2.0",
         "environment": settings.ENVIRONMENT,
     }

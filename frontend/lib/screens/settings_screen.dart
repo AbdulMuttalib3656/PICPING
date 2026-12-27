@@ -356,18 +356,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Text('Privacy & Security Policy', style: AppTheme.heading),
               const SizedBox(height: 16),
               ...[
-                ('🔒 Client-Side Photo Encryption',
-                 'Photos are encrypted with AES-256-GCM directly on the uploader\'s device before being sent to our servers. We store and serve ciphertext only — we cannot view the contents of any photo you upload.'),
-                ('🔑 Room Encryption Keys',
-                 'Each room has its own 256-bit symmetric key, generated on the creator\'s phone and distributed device-to-device via QR codes (or URI fragments). The encryption key never leaves your device and is never sent to or stored on our servers.'),
-                ('👤 On-Device Face Detection & Vector Generation',
-                 'Face detection and ArcFace embedding generation run entirely on your phone. Your selfie photo is never uploaded. Only the 512-dimensional mathematical vector is stored on our server for matching.'),
-                ('📐 Server-Side Matching',
-                 'Our server performs mathematical cosine-similarity comparisons between pre-computed face vectors to deliver your matches. Server-side metadata (room memberships, timestamps, and file sizes) is still processed for service operation.'),
+                ('🔒 Client-Side Encrypted Storage',
+                 'Photos are encrypted with AES-256-GCM on the uploader\'s device before being stored in private Supabase Storage. We store ciphertext blobs only — not plaintext photo files.'),
+                ('🔑 Random Invite-Only Room Keys',
+                 'Each room has its own random 256-bit key, generated on the creator\'s device and shared only via QR code or invite URI fragment (#key=...). Keys are never derived from the room code and never sent to the server.'),
+                ('👤 Face Detection & Stored Embeddings',
+                 'On mobile, event-photo face detection and 5-point aligned ArcFace embedding extraction run on-device. During live selfie enrollment (mobile & web) and web automatic matching, unencrypted images are sent to the server, processed in RAM to compute 512-dim embeddings, and discarded. The server stores those 512-dim face embeddings in Postgres for matching.'),
+                ('📐 Server-Side Matching & Metadata',
+                 'Our server performs cosine-similarity matching between stored face embeddings to determine which encrypted photos belong to you. Metadata (memberships, timestamps, sizes) is processed on the server.'),
+                ('📄 Model License Notice',
+                 'Pretrained InsightFace models (buffalo_sc / w600k_mbf.onnx) are for non-commercial research use only.'),
                 ('📡 Nearby Sharing',
-                 'Nearby sharing is 100% peer-to-peer over local Wi-Fi Direct. No photos, face embeddings, or metadata are sent to our servers.'),
+                 'Nearby sharing is peer-to-peer over local Wi-Fi Direct on Android only. No photos or embeddings are sent to our servers during Nearby transfer.'),
                 ('🗑️ Your Control & Rights',
-                 'You can remove your face profile embedding at any time from your Profile page. You can delete your account from Settings, which permanently purges your account, face vectors, and memberships.'),
+                 'You can remove your face profile embedding at any time from your Profile page, withdraw consent and leave a room, or permanently delete your account from Settings.'),
               ].map((item) => Padding(
                 padding: const EdgeInsets.only(bottom: 16),
                 child: Column(
@@ -408,11 +410,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ...const [
-              ('📱', 'Your face is detected & embedded into a 512-dim vector directly on your device.'),
-              ('🔒', 'Event photos are encrypted with AES-256-GCM on the uploader\'s phone before upload.'),
-              ('🔑', 'The room key is shared device-to-device via QR code — the server never sees it.'),
-              ('⚡', 'Our backend compares numeric vectors using cosine similarity to find your photos.'),
-              ('🖼️', 'Your device downloads the encrypted photo and decrypts it locally for viewing.'),
+              ('📱', 'Mobile event uploads align faces with 5 landmarks and compute 512-d ArcFace embeddings on-device.'),
+              ('🌐', 'Web uploads with automatic matching send unencrypted photos to the server in RAM to compute embeddings, then discard them.'),
+              ('🔒', 'Event photos are encrypted with AES-256-GCM on the client before storage; only ciphertext is saved in Supabase.'),
+              ('🔑', 'The random room key is shared only via invite link or QR code — never derived from the room code.'),
+              ('⚡', 'The server stores 512-d embeddings and compares them with cosine similarity (default threshold 0.35).'),
+              ('🖼️', 'Your device downloads the encrypted photo and decrypts it locally.'),
             ].map((item) => Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Row(
