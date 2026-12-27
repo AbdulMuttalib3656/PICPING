@@ -369,9 +369,13 @@ class _RoomsTabState extends State<_RoomsTab> {
     try {
       final room = await ApiClient.joinRoom(code, true);
       if (!mounted) return;
-      // Auto-initialize key for this room so user can view/upload immediately
-      await CryptoService.instance.getOrCreateRoomKey(room['id'].toString(), code);
       _loadHistory();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Joined room. Scan the QR code or paste the invite link to unlock photos.'),
+        ),
+      );
       _openRoom(room);
     } on ApiException catch (e) {
       setState(() => _error = e.message);

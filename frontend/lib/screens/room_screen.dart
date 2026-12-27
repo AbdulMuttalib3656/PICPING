@@ -6,11 +6,13 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:gal/gal.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../services/api_client.dart';
 import '../services/crypto_service.dart';
 import '../services/face_inference_service.dart';
+import '../services/room_key_service.dart';
 import '../theme/app_theme.dart';
 import 'room_key_screen.dart';
 
@@ -47,22 +49,103 @@ class _RoomScreenState extends State<RoomScreen>
     _initKey();
   }
 
+  final _inviteLinkCtrl = TextEditingController();
+  bool _loadingKey = true;
+
   @override
   void dispose() {
     _tabCtrl.dispose();
+    _inviteLinkCtrl.dispose();
     super.dispose();
   }
 
   // ── Key Management ────────────────────────────────────────────────────────
 
   Future<void> _initKey() async {
-    final key =
-        await CryptoService.instance.getOrCreateRoomKey(roomId, roomCode);
+    final key = await CryptoService.instance.getRoomKey(roomId);
     if (mounted) {
       setState(() {
         _roomKey = key;
+        _loadingKey = false;
       });
+      if (key != null) {
+        _loadMyPhotos();
+      }
+    }
+  }
+
+  Future<void> _importInviteLink(String raw) async {
+    final parsed = RoomKeyService.instance.parseJoinUri(raw.trim());
+    if (parsed == null) {
+      setState(() => _error =
+          'Invalid invite link. Paste a full picping://join#code=...&key=... link.');
+      return;
+    }
+    if (parsed.roomCode != roomCode) {
+      setState(() => _error =
+          'That invite link is for room ${parsed.roomCode}, not $roomCode.');
+      return;
+    }
+    await CryptoService.instance.saveRoomKey(roomId, parsed.key);
+    _inviteLinkCtrl.clear();
+    if (mounted) {
+      setState(() {
+        _roomKey = parsed.key;
+        _error = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Room key imported. Photos unlocked on this device.'),
+          backgroundColor: AppTheme.success,
+        ),
+      );
       _loadMyPhotos();
+    }
+  }
+
+  Future<void> _scanKeyQr() async {
+    final scanned = await showDialog<String>(
+      context: context,
+      builder: (_) => Dialog(
+        backgroundColor: AppTheme.bgCard,
+        shape: const RoundedRectangleBorder(borderRadius: AppTheme.radiusLg),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 8, 8),
+              child: Row(
+                children: [
+                  Text('Scan Room Key QR', style: AppTheme.heading),
+                  const Spacer(),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(
+              height: 280,
+              child: ClipRRect(
+                borderRadius: AppTheme.radiusMd,
+                child: MobileScanner(
+                  onDetect: (capture) {
+                    final value = capture.barcodes.firstOrNull?.rawValue;
+                    if (value != null && value.isNotEmpty) {
+                      Navigator.pop(context, value);
+                    }
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+        ),
+      ),
+    );
+    if (scanned != null && mounted) {
+      await _importInviteLink(scanned);
     }
   }
 
@@ -97,6 +180,17 @@ class _RoomScreenState extends State<RoomScreen>
   // ── Photo Upload (Client-Side Encrypted) ───────────────────────────────────
 
   Future<void> _uploadPhoto() async {
+    final key = _roomKey;
+    if (key == null) {
+      if (mounted) {
+        setState(() {
+          _error =
+              'Room key is missing on this device. Scan the QR code or paste the invite link first.';
+        });
+      }
+      return;
+    }
+
     final picker = ImagePicker();
     final files = await picker.pickMultiImage(
       maxWidth: 1280,
@@ -110,10 +204,6 @@ class _RoomScreenState extends State<RoomScreen>
       _error = null;
       _uploadStatus = null;
     });
-
-    final key = _roomKey ??
-        await CryptoService.instance.getOrCreateRoomKey(roomId, roomCode);
-    _roomKey = key;
 
     int succeeded = 0, failed = 0;
 
@@ -221,7 +311,7 @@ class _RoomScreenState extends State<RoomScreen>
           ),
         ),
       ),
-      floatingActionButton: canUpload ? _buildFab() : null,
+      floatingActionButton: (canUpload && _roomKey != null) ? _buildFab() : null,
     );
   }
 
@@ -268,20 +358,21 @@ class _RoomScreenState extends State<RoomScreen>
               ],
             ),
           ),
-          IconButton(
-            tooltip: 'Show Room QR & Share',
-            onPressed: _showKeyScreen,
-            icon: Container(
-              padding: const EdgeInsets.all(7),
-              decoration: BoxDecoration(
-                gradient: AppTheme.primaryGradient,
-                borderRadius: AppTheme.radiusSm,
-                boxShadow: AppTheme.primaryGlow,
+          if (_roomKey != null)
+            IconButton(
+              tooltip: 'Show Room QR & Share',
+              onPressed: _showKeyScreen,
+              icon: Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  gradient: AppTheme.primaryGradient,
+                  borderRadius: AppTheme.radiusSm,
+                  boxShadow: AppTheme.primaryGlow,
+                ),
+                child: const Icon(Icons.qr_code_rounded,
+                    color: Colors.white, size: 18),
               ),
-              child: const Icon(Icons.qr_code_rounded,
-                  color: Colors.white, size: 18),
             ),
-          ),
         ],
       ),
     );
@@ -320,6 +411,14 @@ class _RoomScreenState extends State<RoomScreen>
   // ── Photos Tab ────────────────────────────────────────────────────────────
 
   Widget _buildPhotosTab() {
+    if (_loadingKey) {
+      return const Center(
+        child: CircularProgressIndicator(color: AppTheme.primary),
+      );
+    }
+    if (_roomKey == null) {
+      return _buildMissingKeyCard();
+    }
     if (_uploading) {
       return _buildUploadProgress();
     }
@@ -389,6 +488,58 @@ class _RoomScreenState extends State<RoomScreen>
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildMissingKeyCard() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Container(
+        padding: const EdgeInsets.all(22),
+        decoration: AppTheme.glassCard(borderColor: AppTheme.gold.withValues(alpha: 0.45)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Icon(Icons.vpn_key_outlined, color: AppTheme.gold, size: 40),
+            const SizedBox(height: 12),
+            Text('Room key required on this device',
+                style: AppTheme.heading, textAlign: TextAlign.center),
+            const SizedBox(height: 8),
+            Text(
+              'Keys are random and never derived from the room code. '
+              'Ask the room creator for the invite link or QR code to view or upload photos.',
+              style: AppTheme.body,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _inviteLinkCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Invite link (picping://join#code=...&key=...)',
+                prefixIcon: Icon(Icons.link_rounded),
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(_error!,
+                  style: AppTheme.bodySmall.copyWith(color: AppTheme.error)),
+            ],
+            const SizedBox(height: 14),
+            ElevatedButton.icon(
+              onPressed: () => _importInviteLink(_inviteLinkCtrl.text),
+              icon: const Icon(Icons.lock_open_rounded),
+              label: const Text('Unlock with Invite Link'),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: _scanKeyQr,
+              icon: const Icon(Icons.qr_code_scanner_rounded),
+              label: const Text('Scan Room Key QR'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -534,26 +685,33 @@ class _RoomScreenState extends State<RoomScreen>
             ),
           ).animate().fadeIn().slideY(begin: 0.15),
           const SizedBox(height: 16),
-          GestureDetector(
-            onTap: _showKeyScreen,
-            child: Container(
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                gradient: AppTheme.primaryGradient,
-                borderRadius: AppTheme.radiusMd,
-                boxShadow: AppTheme.primaryGlow,
+          if (_roomKey != null)
+            GestureDetector(
+              onTap: _showKeyScreen,
+              child: Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  gradient: AppTheme.primaryGradient,
+                  borderRadius: AppTheme.radiusMd,
+                  boxShadow: AppTheme.primaryGlow,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(Icons.qr_code_rounded,
+                        color: Colors.white, size: 20),
+                    const SizedBox(width: 10),
+                    Text('Show Room QR Code', style: AppTheme.buttonText),
+                  ],
+                ),
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.qr_code_rounded,
-                      color: Colors.white, size: 20),
-                  const SizedBox(width: 10),
-                  Text('Show Room QR Code', style: AppTheme.buttonText),
-                ],
-              ),
+            )
+          else
+            OutlinedButton.icon(
+              onPressed: _scanKeyQr,
+              icon: const Icon(Icons.qr_code_scanner_rounded),
+              label: const Text('Scan Room Key QR to Unlock'),
             ),
-          ),
         ],
       ),
     );

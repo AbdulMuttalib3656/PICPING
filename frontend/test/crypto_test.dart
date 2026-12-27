@@ -70,5 +70,23 @@ void main() {
       expect(await crypto.decryptPhoto(enc1, testKey), equals(plain));
       expect(await crypto.decryptPhoto(enc2, testKey), equals(plain));
     });
+
+    test('generateRoomKey produces unique random 32-byte keys', () {
+      final k1 = CryptoService.generateRoomKey();
+      final k2 = CryptoService.generateRoomKey();
+      expect(k1.length, equals(32));
+      expect(k2.length, equals(32));
+      expect(k1, isNot(equals(k2)));
+    });
+
+    test('decrypting with the wrong room key throws', () async {
+      final plain = Uint8List.fromList(utf8.encode('Secret photo bytes'));
+      final enc = await crypto.encryptPhoto(plain, CryptoService.generateRoomKey());
+      final wrongKey = CryptoService.generateRoomKey();
+      await expectLater(
+        () => crypto.decryptPhoto(enc, wrongKey),
+        throwsA(anything),
+      );
+    });
   });
 }

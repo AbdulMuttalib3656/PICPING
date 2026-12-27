@@ -4,9 +4,10 @@
  * Wire format matches the PICPING Flutter app byte-for-byte:
  *   [12-byte random nonce] + [ciphertext] + [16-byte GCM auth tag]
  *
- * Room encryption keys are stored locally in localStorage and exchanged
- * via URI fragment (#code=XXXXXX&key=BASE64URL), which browsers never send
- * in HTTP requests to the server.
+ * Room keys are strictly cryptographically random 256-bit values generated on
+ * the creator's device and shared ONLY via invite link URI fragment
+ * (#code=XXXXXX&key=BASE64URL) or QR code. Keys are never derived from room ID
+ * or room code; a device without the key cannot encrypt or decrypt room photos.
  */
 
 const NONCE_LEN = 12;
@@ -38,6 +39,9 @@ export function generateRoomKey(): Uint8Array {
 }
 
 export function saveRoomKey(roomId: string, key: Uint8Array): void {
+  if (key.byteLength !== 32) {
+    throw new Error('Room key must be exactly 32 bytes (256 bits).');
+  }
   localStorage.setItem(`${KEY_PREFIX}${roomId}`, toBase64Url(key));
 }
 
@@ -52,16 +56,8 @@ export function getRoomKey(roomId: string): Uint8Array | null {
   }
 }
 
-export async function getOrCreateRoomKey(roomId: string, roomCode?: string): Promise<Uint8Array> {
-  const existing = getRoomKey(roomId);
-  if (existing) return existing;
-
-  // Deterministic fallback matches the Flutter client for cross-device code-only joins
-  const seed = new TextEncoder().encode(`facelinkai_key_${roomId}_${roomCode ?? ''}`);
-  const digest = await crypto.subtle.digest('SHA-256', seed);
-  const key = new Uint8Array(digest);
-  saveRoomKey(roomId, key);
-  return key;
+export function deleteRoomKey(roomId: string): void {
+  localStorage.removeItem(`${KEY_PREFIX}${roomId}`);
 }
 
 export function formatKeyBase64(key: Uint8Array): string {
@@ -69,17 +65,25 @@ export function formatKeyBase64(key: Uint8Array): string {
 }
 
 export function buildJoinUri(roomCode: string, key: Uint8Array): string {
+  if (key.byteLength !== 32) {
+    throw new Error('Room key must be exactly 32 bytes (256 bits).');
+  }
   return `picping://join#code=${encodeURIComponent(roomCode)}&key=${toBase64Url(key)}`;
 }
 
 export function parseJoinUri(uriString: string): { roomCode: string; key: Uint8Array } | null {
   try {
-    const hashIdx = uriString.indexOf('#');
+    const trimmed = uriString.trim();
+    const hashIdx = trimmed.indexOf('#');
     if (hashIdx === -1) return null;
-    const params = new URLSearchParams(uriString.slice(hashIdx + 1));
+    const prefix = trimmed.slice(0, hashIdx);
+    if (prefix !== 'picping://join' && prefix !== 'facelinkai://join') {
+      return null;
+    }
+    const params = new URLSearchParams(trimmed.slice(hashIdx + 1));
     const code = params.get('code');
     const keyB64 = params.get('key');
-    if (!code || code.length !== 6 || !keyB64) return null;
+    if (!code || !/^\d{6}$/.test(code) || !keyB64) return null;
     const key = fromBase64Url(keyB64);
     if (key.length !== 32) return null;
     return { roomCode: code, key };
@@ -95,6 +99,9 @@ function asArrayBuffer(view: Uint8Array): ArrayBuffer {
 }
 
 export async function encryptBytes(plainBytes: Uint8Array, key: Uint8Array): Promise<Uint8Array> {
+  if (key.byteLength !== 32) {
+    throw new Error('AES-256 key must be 32 bytes.');
+  }
   const cryptoKey = await crypto.subtle.importKey(
     'raw',
     asArrayBuffer(key),
@@ -120,6 +127,9 @@ export async function encryptBytes(plainBytes: Uint8Array, key: Uint8Array): Pro
 }
 
 export async function decryptBytes(encryptedBlob: Uint8Array, key: Uint8Array): Promise<Uint8Array> {
+  if (key.byteLength !== 32) {
+    throw new Error('AES-256 key must be 32 bytes.');
+  }
   if (encryptedBlob.byteLength < NONCE_LEN + 16) {
     throw new Error('Encrypted blob is too short.');
   }

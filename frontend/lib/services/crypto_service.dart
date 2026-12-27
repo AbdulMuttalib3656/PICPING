@@ -5,13 +5,16 @@ import 'dart:typed_data';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-/// AES-256-GCM client-side encryption service.
+/// AES-256-GCM client-side photo encryption service.
 ///
 /// Architecture:
-///   - Photos are encrypted on the phone before upload.
-///   - Keys are stored locally in flutter_secure_storage (Keystore / Keychain).
-///   - Keys are NEVER sent to or stored on the backend server.
-///   - Only the encrypted ciphertext is uploaded.
+///   - Photos are encrypted on the device before upload using a random 256-bit
+///     room key.
+///   - Keys are generated with Random.secure(), stored locally in
+///     flutter_secure_storage (Keystore / Keychain), and shared ONLY via
+///     invite link URI fragment or QR code.
+///   - Keys are NEVER derived from the room ID or room code, and NEVER sent
+///     to the backend server.
 class CryptoService {
   static CryptoService? _instance;
   static CryptoService get instance => _instance ??= CryptoService._();
@@ -45,24 +48,16 @@ class CryptoService {
     );
   }
 
-  /// Retrieve a stored room key. Returns null if not found.
+  /// Retrieve a stored room key. Returns null if this device does not hold the key.
   Future<Uint8List?> getRoomKey(String roomId) async {
     final val = await _storage.read(key: _keyName(roomId));
-    if (val == null) return null;
-    return base64Url.decode(val);
-  }
-
-  /// Get existing key or derive a valid 256-bit key for this room automatically.
-  /// Guarantees that neither creator nor joiner is ever blocked from uploading/viewing photos.
-  Future<Uint8List> getOrCreateRoomKey(String roomId, [String? roomCode]) async {
-    final existing = await getRoomKey(roomId);
-    if (existing != null) return existing;
-
-    final seed = utf8.encode('facelinkai_key_${roomId}_${roomCode ?? ""}');
-    final hash = await Sha256().hash(seed);
-    final key = Uint8List.fromList(hash.bytes);
-    await saveRoomKey(roomId, key);
-    return key;
+    if (val == null || val.isEmpty) return null;
+    try {
+      final decoded = base64Url.decode(val);
+      return decoded.length == 32 ? Uint8List.fromList(decoded) : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Check whether the current device holds the key for a room.

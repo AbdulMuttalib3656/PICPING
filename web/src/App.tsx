@@ -42,7 +42,7 @@ import {
   encryptBytes,
   formatKeyBase64,
   generateRoomKey,
-  getOrCreateRoomKey,
+  getRoomKey,
   parseJoinUri,
   saveRoomKey,
 } from './lib/crypto';
@@ -190,6 +190,7 @@ export default function App() {
   const [activeRoom, setActiveRoom] = useState<Room | null>(null);
   const [roomTab, setRoomTab] = useState<RoomTab>('gallery');
   const [roomKey, setRoomKey] = useState<Uint8Array | null>(null);
+  const [inviteKeyDraft, setInviteKeyDraft] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [roomStats, setRoomStats] = useState<RoomStats | null>(null);
   const [matchedPhotos, setMatchedPhotos] = useState<MatchedPhoto[]>([]);
@@ -288,8 +289,9 @@ export default function App() {
 
     setBusy(true);
     try {
-      const key = await getOrCreateRoomKey(room.id, room.code);
+      const key = getRoomKey(room.id);
       setRoomKey(key);
+      setInviteKeyDraft('');
       const [stats, statuses, matches] = await Promise.all([
         api.getRoomStats(room.id),
         api.getRoomPhotoStatuses(room.id),
@@ -297,6 +299,11 @@ export default function App() {
       ]);
       setRoomStats(stats);
       setPhotoStatuses(statuses);
+
+      if (!key) {
+        setMatchedPhotos([]);
+        return;
+      }
 
       // Decrypt matched photos client-side with Web Crypto AES-256-GCM
       const hydrated = await Promise.all(
@@ -417,7 +424,9 @@ export default function App() {
       if (parsedUri) {
         saveRoomKey(joined.id, parsedUri.key);
       } else {
-        await getOrCreateRoomKey(joined.id, joined.code);
+        setSuccess(
+          'Joined room membership. Ask the creator for the invite link to unlock or upload photos.',
+        );
       }
       setJoinInput('');
       setJoinConsent(false);
@@ -428,6 +437,25 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleImportRoomKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeRoom) return;
+    clearAlerts();
+    const parsed = parseJoinUri(inviteKeyDraft.trim());
+    if (!parsed) {
+      setNotice('Invalid invite link. Paste a full picping://join#code=...&key=... link.');
+      return;
+    }
+    if (parsed.roomCode !== activeRoom.code) {
+      setNotice(`That invite link is for room ${parsed.roomCode}, not ${activeRoom.code}.`);
+      return;
+    }
+    saveRoomKey(activeRoom.id, parsed.key);
+    setInviteKeyDraft('');
+    setSuccess('Room key saved on this device. Decrypting matched photos…');
+    await openRoom(activeRoom);
   };
 
   const handlePhotoUpload = async (files: FileList | null) => {
@@ -441,9 +469,16 @@ export default function App() {
       return;
     }
 
+    const key = roomKey;
+    if (!key) {
+      setNotice(
+        'Room key missing on this device. Paste the invite link from the room creator first.',
+      );
+      return;
+    }
+
     setBusy(true);
     try {
-      const key = roomKey ?? (await getOrCreateRoomKey(activeRoom.id, activeRoom.code));
       let uploaded = 0;
       let totalFaces = 0;
       const list = Array.from(files);
@@ -1279,7 +1314,31 @@ export default function App() {
 
             {roomTab === 'gallery' && (
               <div>
-                {matchedPhotos.length === 0 ? (
+                {!roomKey && !demoMode ? (
+                  <form className="privacy-card" onSubmit={handleImportRoomKey}>
+                    <div className="privacy-card-icon">
+                      <KeyRound size={24} />
+                    </div>
+                    <h2>Room key required on this device</h2>
+                    <p>
+                      Room keys are generated randomly and are never derived from the room code. Ask
+                      the room creator for the full invite link (`picping://join#code=…&amp;key=…`)
+                      to unlock and decrypt matched photos or upload new ones.
+                    </p>
+                    <label style={{ marginTop: 14 }}>
+                      Paste invite link
+                      <input
+                        type="text"
+                        placeholder="picping://join#code=123456&key=..."
+                        value={inviteKeyDraft}
+                        onChange={(e) => setInviteKeyDraft(e.target.value)}
+                      />
+                    </label>
+                    <button className="btn primary" type="submit" disabled={busy}>
+                      <KeyRound size={15} /> Unlock room on this device
+                    </button>
+                  </form>
+                ) : matchedPhotos.length === 0 ? (
                   <div className="empty-state">
                     <div className="empty-icon">
                       <ScanFace size={24} />
@@ -1358,7 +1417,7 @@ export default function App() {
                       type="file"
                       accept="image/*"
                       multiple
-                      disabled={!canUpload || busy}
+                      disabled={!canUpload || (!roomKey && !demoMode) || busy}
                       onChange={(e) => handlePhotoUpload(e.target.files)}
                     />
                   </label>
@@ -1376,10 +1435,13 @@ export default function App() {
                   </label>
                   <button
                     className="btn primary full"
-                    disabled={!canUpload || busy}
+                    disabled={!canUpload || (!roomKey && !demoMode) || busy}
                     onClick={() => photoInputRef.current?.click()}
                   >
-                    <Upload size={15} /> {uploadStep || (busy ? 'Encrypting & uploading…' : 'Select photos')}
+                    <Upload size={15} />{' '}
+                    {!roomKey && !demoMode
+                      ? 'Unlock room key first'
+                      : uploadStep || (busy ? 'Encrypting & uploading…' : 'Select photos')}
                   </button>
                 </div>
 
@@ -1458,13 +1520,16 @@ export default function App() {
                     </button>
                   </div>
                   <div className="key-box">
-                    {showKey && roomKey
-                      ? formatKeyBase64(roomKey)
-                      : '••••••••••••••••••••••••••••••••••••••••••••'}
+                    {!roomKey
+                      ? 'No room key stored on this device. Paste the invite link in the gallery tab.'
+                      : showKey
+                        ? formatKeyBase64(roomKey)
+                        : '••••••••••••••••••••••••••••••••••••••••••••'}
                   </div>
                   <div className="inline-actions">
                     <button
                       className="btn primary"
+                      disabled={!roomKey}
                       onClick={() => copyText(joinUri, 'Encrypted invite link copied!')}
                     >
                       <Copy size={14} /> Copy full invite URI
