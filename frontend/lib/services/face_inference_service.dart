@@ -7,6 +7,8 @@ import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'package:image/image.dart' as img;
 
+import 'face_alignment.dart';
+
 /// Result of detecting and embedding a single face in a photo.
 class FaceResult {
   final List<double> embedding; // 512-dim ArcFace vector (L2-normalized)
@@ -125,11 +127,11 @@ class FaceInferenceService {
       final inputImage = InputImage.fromFilePath(filePath);
       final detector = FaceDetector(
         options: FaceDetectorOptions(
-          enableLandmarks: false,
+          enableLandmarks: true,
           enableClassification: false,
           enableTracking: false,
           minFaceSize: 0.08,
-          performanceMode: FaceDetectorMode.fast,
+          performanceMode: FaceDetectorMode.accurate,
         ),
       );
 
@@ -150,26 +152,50 @@ class FaceInferenceService {
         return [];
       }
 
-      // Collect bounding boxes
-      final bboxes = faces
-          .map((f) => [
-                f.boundingBox.left.toInt(),
-                f.boundingBox.top.toInt(),
-                f.boundingBox.width.toInt(),
-                f.boundingBox.height.toInt(),
-              ])
-          .toList();
+      // Collect bounding boxes + 5-point landmarks for ArcFace similarity alignment
+      final bboxes = <List<int>>[];
+      final landmarksList = <List<List<double>>?>[];
+      for (final f in faces) {
+        bboxes.add([
+          f.boundingBox.left.toInt(),
+          f.boundingBox.top.toInt(),
+          f.boundingBox.width.toInt(),
+          f.boundingBox.height.toInt(),
+        ]);
 
-      // ── 2. Image decode + crop on compute isolate ───────────────────────────
+        final lEye = f.landmarks[FaceLandmarkType.leftEye]?.position;
+        final rEye = f.landmarks[FaceLandmarkType.rightEye]?.position;
+        final nose = f.landmarks[FaceLandmarkType.noseBase]?.position;
+        final lMouth = f.landmarks[FaceLandmarkType.leftMouth]?.position;
+        final rMouth = f.landmarks[FaceLandmarkType.rightMouth]?.position;
+        if (lEye != null && rEye != null && nose != null && lMouth != null && rMouth != null) {
+          final ordered = orderArcFaceLandmarks(
+            eyeA: LandmarkPoint(lEye.x.toDouble(), lEye.y.toDouble()),
+            eyeB: LandmarkPoint(rEye.x.toDouble(), rEye.y.toDouble()),
+            nose: LandmarkPoint(nose.x.toDouble(), nose.y.toDouble()),
+            mouthA: LandmarkPoint(lMouth.x.toDouble(), lMouth.y.toDouble()),
+            mouthB: LandmarkPoint(rMouth.x.toDouble(), rMouth.y.toDouble()),
+          );
+          landmarksList.add(ordered.map((p) => [p.x, p.y]).toList());
+        } else {
+          landmarksList.add(null);
+        }
+      }
+
+      // ── 2. Image decode + 5-point ArcFace alignment on compute isolate ────
       debugPrint('[FaceInferenceService] Reading file bytes…');
       final fileBytes = await File(filePath).readAsBytes();
-      debugPrint('[FaceInferenceService] File bytes: ${fileBytes.length}. Launching crop isolate…');
+      debugPrint('[FaceInferenceService] File bytes: ${fileBytes.length}. Launching align isolate…');
 
       List<Float32List>? faceCrops;
       try {
         faceCrops = await compute(
           _cropAndNormalizeIsolate,
-          _CropsParams(fileBytes: fileBytes, bboxes: bboxes),
+          _CropsParams(
+            fileBytes: fileBytes,
+            bboxes: bboxes,
+            landmarksList: landmarksList,
+          ),
         );
       } catch (cropErr) {
         debugPrint('[FaceInferenceService] Crop isolate error: $cropErr');
@@ -288,12 +314,18 @@ class FaceInferenceService {
 class _CropsParams {
   final Uint8List fileBytes;
   final List<List<int>> bboxes;
-  _CropsParams({required this.fileBytes, required this.bboxes});
+  final List<List<List<double>>?> landmarksList;
+  _CropsParams({
+    required this.fileBytes,
+    required this.bboxes,
+    required this.landmarksList,
+  });
 }
 
 /// Runs in a separate Dart isolate (no Flutter plugin access).
-/// Decodes image, bakes EXIF orientation, crops each face bounding box,
-/// resizes to 112×112, and normalizes to [-1,1] NCHW.
+/// Decodes image, bakes EXIF orientation, aligns each face via 5 landmarks to
+/// the ArcFace 112×112 template (falling back to bbox crop if unavailable),
+/// and normalizes to [-1,1] NCHW RGB.
 List<Float32List> _cropAndNormalizeIsolate(_CropsParams params) {
   try {
     var srcImage = img.decodeImage(params.fileBytes);
@@ -306,18 +338,25 @@ List<Float32List> _cropAndNormalizeIsolate(_CropsParams params) {
 
     final result = <Float32List>[];
 
-    for (final bbox in params.bboxes) {
+    for (int i = 0; i < params.bboxes.length; i++) {
+      final bbox = params.bboxes[i];
+      final lmk = i < params.landmarksList.length ? params.landmarksList[i] : null;
       try {
-        final x = bbox[0].clamp(0, srcImage.width - 1);
-        final y = bbox[1].clamp(0, srcImage.height - 1);
-        final w = bbox[2].clamp(1, srcImage.width - x);
-        final h = bbox[3].clamp(1, srcImage.height - y);
+        img.Image aligned;
+        if (lmk != null && lmk.length == 5) {
+          final pts = lmk.map((p) => LandmarkPoint(p[0], p[1])).toList();
+          aligned = alignFaceTo112(srcImage, pts);
+        } else {
+          final x = bbox[0].clamp(0, srcImage.width - 1);
+          final y = bbox[1].clamp(0, srcImage.height - 1);
+          final w = bbox[2].clamp(1, srcImage.width - x);
+          final h = bbox[3].clamp(1, srcImage.height - y);
+          final cropped = img.copyCrop(srcImage, x: x, y: y, width: w, height: h);
+          aligned = img.copyResize(cropped,
+              width: 112, height: 112, interpolation: img.Interpolation.linear);
+        }
 
-        final cropped = img.copyCrop(srcImage, x: x, y: y, width: w, height: h);
-        final aligned = img.copyResize(cropped,
-            width: 112, height: 112, interpolation: img.Interpolation.linear);
-
-        result.add(_toNchwFloat32(aligned));
+        result.add(toArcFaceNchwFloat32(aligned));
       } catch (e) {
         debugPrint('[CropIsolate] Error processing bbox $bbox: $e');
       }
@@ -328,20 +367,4 @@ List<Float32List> _cropAndNormalizeIsolate(_CropsParams params) {
     debugPrint('[CropIsolate] Fatal error: $e\n$st');
     return [];
   }
-}
-
-/// Convert 112×112 image to NCHW Float32List in range [-1, 1] (ArcFace convention).
-Float32List _toNchwFloat32(img.Image image) {
-  const int size = 112 * 112;
-  final data = Float32List(3 * size);
-  for (int y = 0; y < 112; y++) {
-    for (int x = 0; x < 112; x++) {
-      final p = image.getPixel(x, y);
-      final idx = y * 112 + x;
-      data[idx]            = (p.r / 127.5) - 1.0; // R
-      data[size + idx]     = (p.g / 127.5) - 1.0; // G
-      data[2 * size + idx] = (p.b / 127.5) - 1.0; // B
-    }
-  }
-  return data;
 }
