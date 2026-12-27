@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -14,6 +14,12 @@ from app.models.schemas_room import (
     RoomResponse,
     RoomMemberResponse,
     MyRoomResponse,
+)
+from app.services.rate_limit import (
+    client_ip,
+    enforce_rate_limit,
+    room_join_ip_limiter,
+    room_join_user_limiter,
 )
 from app.services.room_code import generate_unique_room_code
 
@@ -61,9 +67,21 @@ def create_room(
 @router.post("/join", response_model=RoomResponse)
 def join_room(
     payload: RoomJoinRequest,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    ip = client_ip(request)
+    enforce_rate_limit(
+        room_join_user_limiter,
+        f"user:{current_user.id}",
+        "Too many room join attempts. Please wait a minute and try again.",
+    )
+    enforce_rate_limit(
+        room_join_ip_limiter,
+        f"ip:{ip}",
+        "Too many room join attempts from this network. Please wait and try again.",
+    )
     if not payload.consent_accepted:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

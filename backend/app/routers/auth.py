@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
@@ -9,6 +9,12 @@ from app.models.room import Room, RoomMember
 from app.models.photo import UserFaceProfile, Photo, FaceEmbedding, PhotoMatch
 from app.models.schemas_auth import SignupRequest, LoginRequest, TokenResponse, UserResponse
 from app.services import storage
+from app.services.rate_limit import (
+    client_ip,
+    enforce_rate_limit,
+    login_email_limiter,
+    login_ip_limiter,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -37,7 +43,18 @@ def signup(payload: SignupRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
+def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    ip = client_ip(request)
+    enforce_rate_limit(
+        login_ip_limiter,
+        f"ip:{ip}",
+        "Too many login attempts from this network. Please wait and try again.",
+    )
+    enforce_rate_limit(
+        login_email_limiter,
+        f"email:{payload.email.strip().lower()}",
+        "Too many login attempts for this account. Please wait a few minutes.",
+    )
     user = db.query(User).filter(User.email == payload.email).first()
     if not user or not verify_password(payload.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Incorrect email or password")
