@@ -96,6 +96,7 @@ class _GuidedEnrollmentScreenState extends State<GuidedEnrollmentScreen>
   bool _processing = false;
   bool _accepting = false;
   bool _flashGreen = false;
+  String? _challengeToken;
 
   // Separate evaluation timing from capture timing
   int _lastEvalMs = 0;
@@ -185,6 +186,12 @@ class _GuidedEnrollmentScreenState extends State<GuidedEnrollmentScreen>
           minFaceSize: 0.15,
         ),
       );
+
+      if (mounted) {
+        setState(() => _hint = 'Requesting live challenge…');
+      }
+      final ch = await ApiClient.createEnrollmentChallenge();
+      _challengeToken = ch['challenge_token'] as String?;
 
       if (mounted) {
         setState(() => _hint = _stageDetails[_stage]!.instruction);
@@ -459,7 +466,16 @@ class _GuidedEnrollmentScreenState extends State<GuidedEnrollmentScreen>
     });
 
     try {
-      await ApiClient.uploadEnrollmentFrames(_frames, consentAccepted: true);
+      final token = _challengeToken;
+      if (token == null || token.isEmpty) {
+        final ch = await ApiClient.createEnrollmentChallenge();
+        _challengeToken = ch['challenge_token'] as String?;
+      }
+      await ApiClient.uploadEnrollmentFrames(
+        _frames,
+        challengeToken: _challengeToken!,
+        consentAccepted: true,
+      );
       if (mounted) Navigator.of(context).pop(true);
     } on ApiException catch (e) {
       _resetAfterError(e.message);
@@ -468,7 +484,13 @@ class _GuidedEnrollmentScreenState extends State<GuidedEnrollmentScreen>
     }
   }
 
-  void _resetAfterError(String message) {
+  Future<void> _resetAfterError(String message) async {
+    try {
+      final ch = await ApiClient.createEnrollmentChallenge();
+      _challengeToken = ch['challenge_token'] as String?;
+    } catch (_) {
+      _challengeToken = null;
+    }
     if (!mounted) return;
     setState(() {
       _processing = false;

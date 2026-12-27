@@ -213,7 +213,12 @@ export default function App() {
   const [uploadStep, setUploadStep] = useState<string | null>(null);
   const [deletePassword, setDeletePassword] = useState('');
   const photoInputRef = useRef<HTMLInputElement | null>(null);
-  const faceInputRef = useRef<HTMLInputElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const [challengeActive, setChallengeActive] = useState(false);
+  const [challengeToken, setChallengeToken] = useState<string | null>(null);
+  const [challengePoses, setChallengePoses] = useState<string[]>([]);
+  const [challengeFrames, setChallengeFrames] = useState<Blob[]>([]);
 
   const initials = useMemo(() => {
     const label = user?.display_name || user?.email || 'P';
@@ -517,30 +522,107 @@ export default function App() {
     }
   };
 
-  const handleFaceEnroll = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+  const stopChallengeCamera = () => {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setChallengeActive(false);
+    setChallengeToken(null);
+    setChallengePoses([]);
+    setChallengeFrames([]);
+  };
+
+  useEffect(() => {
+    return () => {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  const poseLabel = (pose: string) => {
+    if (pose === 'center') return 'Look straight at the camera';
+    if (pose === 'turn_left') return 'Turn your head clearly to the left';
+    if (pose === 'turn_right') return 'Turn your head clearly to the right';
+    return pose;
+  };
+
+  const handleStartLiveChallenge = async () => {
     clearAlerts();
     if (!enrollConsent) {
-      setNotice('Please confirm biometric consent before uploading face reference photos.');
+      setNotice('Please confirm biometric consent before starting the live selfie challenge.');
       return;
     }
     if (demoMode) {
       setFaceStatus({ enrolled: true, enrolled_at: new Date().toISOString() });
-      setSuccess('Preview mode: face profile updated (source photos discarded immediately).');
+      setSuccess('Preview mode: live selfie challenge simulated (no camera uploaded).');
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setNotice('Camera API unavailable in this browser. Use HTTPS or the mobile app.');
       return;
     }
 
     setBusy(true);
     try {
-      const res = await api.uploadFaceProfile(Array.from(files).slice(0, 5), true);
-      const status = await api.getFaceProfileStatus();
-      setFaceStatus(status);
-      setSuccess(res.message);
+      const challenge = await api.getEnrollmentChallenge();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setChallengeToken(challenge.challenge_token);
+      setChallengePoses(challenge.poses);
+      setChallengeFrames([]);
+      setChallengeActive(true);
+      setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          void videoRef.current.play();
+        }
+      }, 50);
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : 'Face enrollment failed.');
+      stopChallengeCamera();
+      setNotice(err instanceof Error ? err.message : 'Could not start live selfie challenge.');
     } finally {
       setBusy(false);
-      if (faceInputRef.current) faceInputRef.current.value = '';
+    }
+  };
+
+  const handleCaptureChallengeFrame = async () => {
+    const video = videoRef.current;
+    if (!video || !challengeToken) return;
+    clearAlerts();
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth || 640;
+    canvas.height = video.videoHeight || 480;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.9),
+    );
+    if (!blob) {
+      setNotice('Failed to capture camera frame. Please try again.');
+      return;
+    }
+
+    const nextFrames = [...challengeFrames, blob];
+    setChallengeFrames(nextFrames);
+
+    if (nextFrames.length >= challengePoses.length) {
+      const tokenToSend = challengeToken;
+      setBusy(true);
+      try {
+        const res = await api.uploadFaceProfile(nextFrames, true, tokenToSend);
+        const status = await api.getFaceProfileStatus();
+        setFaceStatus(status);
+        setSuccess(res.message);
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : 'Live selfie challenge failed.');
+      } finally {
+        stopChallengeCamera();
+        setBusy(false);
+      }
     }
   };
 
@@ -1599,39 +1681,67 @@ export default function App() {
                     onChange={(e) => setEnrollConsent(e.target.checked)}
                   />
                   <span>
-                    I consent to converting my selfie(s) into a 512-dim mathematical embedding for
-                    photo matching. Source photos will be discarded immediately.
+                    I consent to sending live selfie frames to the server to compute and store my
+                    512-dim face embedding. The server deletes the images from memory after
+                    computing the vector.
                   </span>
                 </label>
 
-                <input
-                  ref={faceInputRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  style={{ display: 'none' }}
-                  onChange={(e) => handleFaceEnroll(e.target.files)}
-                />
+                {challengeActive && (
+                  <div className="camera-preview-wrap">
+                    <video ref={videoRef} className="camera-preview" muted playsInline />
+                    <div className="notice" style={{ margin: 0 }}>
+                      <ScanFace size={16} />
+                      <span>
+                        Step {challengeFrames.length + 1} of {challengePoses.length}:{' '}
+                        <b>{poseLabel(challengePoses[challengeFrames.length] || 'center')}</b>
+                      </span>
+                    </div>
+                    <div className="camera-capture-tools">
+                      <button
+                        className="btn primary"
+                        disabled={busy}
+                        onClick={handleCaptureChallengeFrame}
+                      >
+                        <ScanFace size={14} /> Capture pose ({challengeFrames.length + 1}/
+                        {challengePoses.length})
+                      </button>
+                      <button className="btn secondary" onClick={stopChallengeCamera}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
 
-                <div className="inline-actions">
-                  <button
-                    className="btn primary"
-                    disabled={busy}
-                    onClick={() => faceInputRef.current?.click()}
-                  >
-                    <Upload size={14} />{' '}
-                    {faceStatus.enrolled ? 'Update Face Profile' : 'Enroll Face Profile'}
-                  </button>
-                  {faceStatus.enrolled && (
+                {!challengeActive && (
+                  <div className="inline-actions">
                     <button
-                      className="btn danger"
+                      className="btn primary"
                       disabled={busy}
-                      onClick={handleDeleteFaceProfile}
+                      onClick={handleStartLiveChallenge}
                     >
-                      <Trash2 size={14} /> Delete Face Profile
+                      <ScanFace size={14} />{' '}
+                      {faceStatus.enrolled
+                        ? 'Re-enroll (live selfie challenge)'
+                        : 'Start live selfie challenge'}
                     </button>
-                  )}
-                </div>
+                    {faceStatus.enrolled && (
+                      <button
+                        className="btn danger"
+                        disabled={busy}
+                        onClick={handleDeleteFaceProfile}
+                      >
+                        <Trash2 size={14} /> Delete Face Profile
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <p className="fine-print" style={{ marginTop: 12 }}>
+                  Note: The pose challenge checks head turns and same-person consistency on the
+                  server, but cannot stop high-resolution video replay, rotated printed photos, or
+                  virtual-camera deepfakes.
+                </p>
               </div>
 
               <div className="privacy-card">

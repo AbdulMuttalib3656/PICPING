@@ -1,18 +1,17 @@
 import gc
+import hashlib
 import json
 import logging
-from datetime import datetime, timezone
 import numpy as np
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
-from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.user import User
 from app.models.photo import UserFaceProfile
-from app.services import face_engine
+from app.services import face_engine, liveness_challenge
 
 logger = logging.getLogger(__name__)
 
@@ -21,32 +20,42 @@ router = APIRouter(prefix="/face-profile", tags=["face-profile"])
 MAX_IMAGE_SIZE_BYTES = 25 * 1024 * 1024  # 25 MB
 
 
-class FaceProfileEnrollRequest(BaseModel):
-    consent_accepted: bool
-    embedding: list[float] = Field(..., min_length=512, max_length=512)
+@router.get("/challenge", status_code=status.HTTP_200_OK)
+def get_enrollment_challenge(
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Issue a short-lived (120 s), single-use live selfie pose challenge required
+    for POST /face-profile/upload. Raw embedding submission has been removed to
+    prevent impersonation via arbitrary vectors.
+    """
+    return liveness_challenge.issue_challenge(str(current_user.id))
 
 
 @router.post("/upload", status_code=status.HTTP_201_CREATED)
 async def enroll_face_profile_from_photos(
+    challenge_token: str = Form(...),
     files: list[UploadFile] = File(None),
     file: UploadFile = File(None),
-    consent_accepted: bool = Form(True),
-    min_embeddings: int = Form(1, ge=1, le=15),
+    consent_accepted: bool = Form(False),
+    min_embeddings: int = Form(3, ge=3, le=15),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """
-    Backend-driven face profile enrollment supporting Face ID-style multi-angle
-    captures (Front, Left, Right) or 1-3 gallery photos.
+    Server-verified live selfie challenge enrollment.
 
-    Workflow:
-    1. Receives photo captures in memory.
-    2. Runs face detection + ArcFace embedding extraction on each.
-    3. Validates exactly one clear face per sample.
-    4. Computes normalized composite embedding + stores full multi-angle set.
-    5. Discards raw image bytes immediately from RAM.
+    Requires:
+      1. Explicit `consent_accepted=true`.
+      2. A valid, unused, non-expired `challenge_token` from GET /face-profile/challenge.
+      3. At least 3 distinct live selfie frames spanning center, left, and right
+         poses of the same person.
 
-    PRIVACY: Photos are NEVER written to disk and NEVER saved to Supabase Storage.
+    All image bytes are processed strictly in RAM and discarded immediately;
+    only the resulting 512-dim ArcFace embeddings are stored in Postgres.
+
+    LIMITATION: Server-side pose checks cannot fully stop high-res video replay,
+    rotated printed photos, or deepfake/virtual-camera injection.
     """
     if not consent_accepted:
         raise HTTPException(
@@ -54,39 +63,43 @@ async def enroll_face_profile_from_photos(
             detail="You must consent to face data processing to register a face profile.",
         )
 
-    # Collect input files (supports both list 'files' and single 'file')
+    try:
+        liveness_challenge.verify_and_consume_challenge(challenge_token, str(current_user.id))
+    except ValueError as err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err))
+
     input_files = []
     if files:
         input_files.extend(files)
     if file:
         input_files.append(file)
 
-    if not input_files:
+    if len(input_files) < 3:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No photo files provided for enrollment.",
+            detail="At least 3 live selfie frames (center, left, right) are required.",
         )
 
-    # Default allows 1-3 gallery photos while guided live capture can request more
-    required_embeddings = min(min_embeddings, len(input_files))
-
-    all_embeddings: list[list[float]] = []
+    seen_hashes: set[str] = set()
+    accepted_samples: list[dict] = []
     skipped = 0
 
     for idx, f in enumerate(input_files):
         label = f"Frame {idx + 1}"
         contents = await f.read()
 
-        if len(contents) > MAX_IMAGE_SIZE_BYTES:
-            logger.warning(f"Enrollment {label} too large ({len(contents)} bytes) — skipping.")
+        if len(contents) > MAX_IMAGE_SIZE_BYTES or len(contents) == 0:
             del contents
             skipped += 1
             continue
-        if len(contents) == 0:
-            logger.warning(f"Enrollment {label} is empty — skipping.")
+
+        digest = hashlib.sha256(contents).hexdigest()
+        if digest in seen_hashes:
+            logger.debug(f"Duplicate enrollment {label} rejected.")
             del contents
             skipped += 1
             continue
+        seen_hashes.add(digest)
 
         try:
             faces = face_engine.detect_and_embed(contents)
@@ -97,48 +110,42 @@ async def enroll_face_profile_from_photos(
             del contents
             gc.collect()
 
-        if len(faces) == 0:
-            logger.debug(f"No face in enrollment {label} — skipping.")
-            skipped += 1
-            continue
-
-        if len(faces) > 1:
-            logger.debug(f"Multiple faces in enrollment {label} — skipping.")
+        if len(faces) != 1:
             skipped += 1
             continue
 
         bbox = faces[0].get("bbox", [0, 0, 0, 0])
-        bw, bh = bbox[2], bbox[3]
-        if bw < 40 or bh < 40:
-            logger.debug(f"Face too small in enrollment {label} (bbox {bw}×{bh}) — skipping.")
+        if bbox[2] < 40 or bbox[3] < 40:
             skipped += 1
             continue
 
         emb = faces[0]["embedding"]
         if len(emb) != 512:
-            logger.warning(f"Invalid embedding length ({len(emb)}) for enrollment {label} — skipping.")
             skipped += 1
             continue
 
-        all_embeddings.append(emb)
+        yaw_ratio = liveness_challenge.estimate_yaw_ratio(faces[0].get("kps"))
+        accepted_samples.append({"embedding": emb, "yaw_ratio": yaw_ratio})
 
-    if len(all_embeddings) < required_embeddings:
+    required_embeddings = min(min_embeddings, len(input_files))
+    if len(accepted_samples) < required_embeddings:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
-                f"Enrollment produced only {len(all_embeddings)} valid face embedding(s) "
-                f"from {len(input_files)} frame(s) ({skipped} rejected). "
-                f"At least {required_embeddings} are required. "
-                "Please re-enroll with better lighting and ensure your face is clearly visible."
+                f"Enrollment produced only {len(accepted_samples)} valid unique face frame(s) "
+                f"from {len(input_files)} submitted ({skipped} rejected). "
+                f"At least {required_embeddings} are required."
             ),
         )
 
-    # Compute normalized composite embedding for primary vector column
+    ok, reason = liveness_challenge.validate_challenge_frames(accepted_samples)
+    if not ok:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=reason)
+
+    all_embeddings = [s["embedding"] for s in accepted_samples]
     avg_vec = np.mean(np.array(all_embeddings, dtype=np.float32), axis=0)
     norm = np.linalg.norm(avg_vec)
     primary_embedding = (avg_vec / (norm if norm > 1e-8 else 1.0)).tolist()
-
-    # Serialize multi-angle embeddings to JSON
     embeddings_json_str = json.dumps(all_embeddings)
 
     profile = db.query(UserFaceProfile).filter(UserFaceProfile.user_id == current_user.id).first()
@@ -155,48 +162,18 @@ async def enroll_face_profile_from_photos(
 
     db.commit()
     logger.info(
-        f"User {current_user.id} enrolled with {len(all_embeddings)} embeddings "
-        f"({skipped} frames skipped) from {len(input_files)} submitted."
+        f"User {current_user.id} enrolled via live challenge with {len(all_embeddings)} "
+        f"embeddings ({skipped} frames skipped) from {len(input_files)} submitted."
     )
     return {
         "status": "ok",
         "embeddings_count": len(all_embeddings),
         "skipped_count": skipped,
         "message": (
-            f"Face profile registered successfully with {len(all_embeddings)} "
+            f"Face profile registered via live selfie challenge with {len(all_embeddings)} "
             f"angle representation(s)."
         ),
     }
-
-
-@router.post("", status_code=status.HTTP_201_CREATED)
-def register_face_profile(
-    body: FaceProfileEnrollRequest,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Fallback JSON endpoint for pre-computed 512-dim embedding vector."""
-    if not body.consent_accepted:
-        raise HTTPException(
-            status_code=400,
-            detail="You must consent to face data processing to register a face profile.",
-        )
-
-    embedding = body.embedding
-    profile = db.query(UserFaceProfile).filter(UserFaceProfile.user_id == current_user.id).first()
-    if profile:
-        profile.embedding = embedding
-        profile.embeddings = json.dumps([embedding])
-    else:
-        profile = UserFaceProfile(
-            user_id=current_user.id,
-            embedding=embedding,
-            embeddings=json.dumps([embedding]),
-        )
-        db.add(profile)
-
-    db.commit()
-    return {"status": "ok", "message": "Face profile registered"}
 
 
 @router.get("/status")
@@ -234,10 +211,10 @@ async def detect_embeddings_in_ram(
     current_user: User = Depends(get_current_user),
 ):
     """
-    Privacy-preserving helper for web clients without on-device WASM/ONNX yet.
-    Extracts 512-dim ArcFace embeddings + bounding boxes strictly in RAM and
-    discards the raw image bytes immediately (NEVER saved to disk or storage).
-    The web client then encrypts the photo with AES-256-GCM before uploading.
+    Web helper for clients without an in-browser face model.
+    The unencrypted photo is sent to the server, processed strictly in RAM to
+    extract 512-dim ArcFace embeddings + bounding boxes, and discarded right
+    away (never written to disk or object storage).
     """
     contents = await file.read()
     if len(contents) == 0:

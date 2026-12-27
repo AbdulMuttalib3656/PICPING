@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
@@ -189,56 +188,23 @@ class ApiClient {
     return jsonDecode(res.body);
   }
 
-  // ── Face Profile (Backend-Driven) ──────────────────────────────────────────
+  // ── Face Profile (Live Selfie Challenge) ───────────────────────────────────
 
-  /// Upload selfie photo to backend for face detection & 512-dim embedding.
-  /// PRIVACY: The photo is processed in RAM and immediately purged. It is
-  /// Upload single or multi-angle selfie photos to backend for face detection & embedding.
-  /// PRIVACY: Photos are processed in RAM and immediately purged. They are
-  /// never saved to Supabase storage or disk.
-  static Future<Map<String, dynamic>> uploadFaceProfilePhotos(
-    List<String> filePaths, {
-    bool consentAccepted = true,
-  }) async {
-    final uri = _uri('/face-profile/upload');
-    final request = http.MultipartRequest('POST', uri);
-    final token = await TokenStorage.getToken();
-    if (token == null || token.isEmpty) {
-      throw const ApiException(401, 'Please log in to register face profile.');
-    }
-    request.headers['Authorization'] = 'Bearer $token';
-    request.fields['consent_accepted'] = consentAccepted.toString();
-
-    for (int i = 0; i < filePaths.length; i++) {
-      final file = File(filePaths[i]);
-      final bytes = await file.readAsBytes();
-      final ext = filePaths[i].toLowerCase().endsWith('.png') ? 'png' : 'jpg';
-
-      request.files.add(http.MultipartFile.fromBytes(
-        'files',
-        bytes,
-        filename: 'selfie_$i.$ext',
-        contentType: MediaType('image', ext == 'png' ? 'png' : 'jpeg'),
-      ));
-    }
-
-    final streamedRes = await request.send();
-    final res = await http.Response.fromStream(streamedRes);
+  /// Fetch a short-lived, single-use live selfie pose challenge from the server.
+  static Future<Map<String, dynamic>> createEnrollmentChallenge() async {
+    final res = await http.get(
+      _uri('/face-profile/challenge'),
+      headers: await _authHeaders(),
+    );
     _checkOk(res);
     return jsonDecode(res.body);
   }
 
-  static Future<Map<String, dynamic>> uploadFaceProfilePhoto(
-    String filePath, {
-    bool consentAccepted = true,
-  }) async {
-    return uploadFaceProfilePhotos([filePath], consentAccepted: consentAccepted);
-  }
-
-  /// Upload in-memory JPEG frames from live camera enrollment.
-  /// Accepts raw bytes — no temp files written to disk.
+  /// Upload in-memory JPEG frames from live camera enrollment along with the
+  /// server-issued single-use [challengeToken].
   static Future<Map<String, dynamic>> uploadEnrollmentFrames(
     List<Uint8List> frames, {
+    required String challengeToken,
     bool consentAccepted = true,
   }) async {
     final uri = _uri('/face-profile/upload');
@@ -249,6 +215,8 @@ class ApiClient {
     }
     request.headers['Authorization'] = 'Bearer $token';
     request.fields['consent_accepted'] = consentAccepted.toString();
+    request.fields['challenge_token'] = challengeToken;
+    request.fields['min_embeddings'] = '3';
 
     for (int i = 0; i < frames.length; i++) {
       request.files.add(http.MultipartFile.fromBytes(
@@ -263,22 +231,6 @@ class ApiClient {
     final res = await http.Response.fromStream(streamedRes);
     _checkOk(res);
     return jsonDecode(res.body);
-  }
-
-  /// Direct embedding vector registration (fallback)
-  static Future<void> registerFaceProfile(
-    List<double> embedding, {
-    bool consentAccepted = true,
-  }) async {
-    final res = await http.post(
-      _uri('/face-profile'),
-      headers: await _authHeaders(),
-      body: jsonEncode({
-        'consent_accepted': consentAccepted,
-        'embedding': embedding,
-      }),
-    );
-    _checkOk(res);
   }
 
   /// Returns {enrolled: bool, enrolled_at: String?}

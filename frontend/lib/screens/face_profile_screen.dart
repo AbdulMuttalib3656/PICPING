@@ -1,8 +1,5 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import 'package:image_picker/image_picker.dart';
 
 import '../services/api_client.dart';
 import '../theme/app_theme.dart';
@@ -61,21 +58,13 @@ class _FaceProfileScreenState extends State<FaceProfileScreen>
   // ── Enrollment Entry Point ───────────────────────────────────────────────
 
   Future<void> _startEnrollmentFlow() async {
-    // Step 1: Consent
     if (!_consentGiven) {
       final ok = await _showConsentDialog();
       if (!ok) return;
     }
-
-    // Step 2: Choose mode — Guided Face ID Camera (Primary) or Gallery (Alternative)
-    final mode = await _showModeDialog();
-    if (mode == null) return;
-
-    if (mode == 'camera') {
-      await _startGuidedFaceIdCapture();
-    } else if (mode == 'gallery') {
-      await _pickFromGallery();
-    }
+    // Live camera challenge is required (static gallery uploads removed to
+    // prevent enrolling photos of someone else).
+    await _startGuidedFaceIdCapture();
   }
 
   // ── Guided Face ID Camera Capture Flow ───────────────────────────────────────
@@ -97,77 +86,7 @@ class _FaceProfileScreenState extends State<FaceProfileScreen>
     }
   }
 
-  // ── Gallery Picker Flow ──────────────────────────────────────────────────
-
-  Future<void> _pickFromGallery() async {
-    final picker = ImagePicker();
-    try {
-      final files = await picker.pickMultiImage(
-        maxWidth: 1280,
-        maxHeight: 1280,
-        imageQuality: 90,
-      );
-
-      if (files.isEmpty) return;
-      final paths = files.take(3).map((f) => f.path).toList();
-      await _processAndEnrollFiles(paths);
-    } catch (e) {
-      if (mounted) setState(() => _error = 'Could not pick photos from gallery: $e');
-    }
-  }
-
-  // ── Multi-Angle Backend Enrollment Pipeline ──────────────────────────────
-
-  Future<void> _processAndEnrollFiles(List<String> filePaths) async {
-    if (!mounted || filePaths.isEmpty) return;
-    setState(() {
-      _processing = true;
-      _processStep = 'Validating ${filePaths.length} capture(s)…';
-      _error = null;
-    });
-
-    try {
-      for (final p in filePaths) {
-        final f = File(p);
-        if (!await f.exists() || await f.length() == 0) {
-          throw const ApiException(400, 'Captured photo file is missing or empty.');
-        }
-      }
-
-      if (mounted) {
-        setState(() => _processStep =
-            'Analyzing ${filePaths.length} facial angles on secure server…');
-      }
-
-      await ApiClient.uploadFaceProfilePhotos(
-        filePaths,
-        consentAccepted: true,
-      );
-
-      if (mounted) setState(() => _consentGiven = true);
-
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '✅ Face ID enrolled successfully with ${filePaths.length} angle(s)! Photos discarded.',
-          ),
-          backgroundColor: AppTheme.success,
-          duration: const Duration(seconds: 4),
-        ),
-      );
-      await _load();
-
-    } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
-    } catch (e) {
-      if (mounted) {
-        setState(() => _error = 'Enrollment failed: ${e.toString().split('\n').first}');
-      }
-    } finally {
-      if (mounted) setState(() { _processing = false; _processStep = null; });
-    }
-  }
+  // Live camera challenge enrollment is the only enrollment path.
 
   // ── Delete Profile ────────────────────────────────────────────────────────
 
@@ -245,61 +164,7 @@ class _FaceProfileScreenState extends State<FaceProfileScreen>
     return ok == true;
   }
 
-  Future<String?> _showModeDialog() async {
-    return showDialog<String>(
-      context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: AppTheme.bgCard,
-        shape: const RoundedRectangleBorder(borderRadius: AppTheme.radiusLg),
-        title: Text('Enroll Face Identity', style: AppTheme.heading),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Choose how you would like to enroll your face representation:',
-              style: AppTheme.body,
-            ),
-            const SizedBox(height: 18),
-            // Primary Face ID Camera option
-            Container(
-              decoration: BoxDecoration(
-                gradient: AppTheme.primaryGradient,
-                borderRadius: AppTheme.radiusMd,
-                boxShadow: AppTheme.primaryGlow,
-              ),
-              child: ListTile(
-                shape: const RoundedRectangleBorder(borderRadius: AppTheme.radiusMd),
-                leading: const Icon(Icons.face_retouching_natural_rounded, color: Colors.white, size: 28),
-                title: const Text('Face ID Camera (Recommended)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
-                subtitle: const Text('Guided 3-angle capture (Front, Left, Right) for highest matching accuracy.', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                onTap: () => Navigator.pop(context, 'camera'),
-              ),
-            ),
-            const SizedBox(height: 12),
-            // Alternative Gallery option
-            ListTile(
-              tileColor: AppTheme.glassLight,
-              shape: RoundedRectangleBorder(
-                borderRadius: AppTheme.radiusMd,
-                side: BorderSide(color: AppTheme.glassBorder),
-              ),
-              leading: const Icon(Icons.photo_library_outlined, color: AppTheme.primary),
-              title: Text('Choose from Gallery', style: AppTheme.label),
-              subtitle: Text('Select 1 to 3 existing photos.', style: AppTheme.bodySmall),
-              onTap: () => Navigator.pop(context, 'gallery'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, null),
-            child: Text('Cancel', style: AppTheme.body.copyWith(color: AppTheme.textMuted)),
-          ),
-        ],
-      ),
-    );
-  }
+  // Live camera challenge is the sole enrollment mode.
 
   // ── Build UI ──────────────────────────────────────────────────────────────
 

@@ -203,11 +203,21 @@ export const api = {
 
   getFaceProfileStatus: () => request<FaceProfileStatus>('/face-profile/status'),
 
-  async uploadFaceProfile(files: File[], consentAccepted: boolean): Promise<{ message: string }> {
+  getEnrollmentChallenge: () =>
+    request<{ challenge_token: string; poses: string[]; expires_in_seconds: number }>(
+      '/face-profile/challenge',
+    ),
+
+  async uploadFaceProfile(
+    files: Blob[],
+    consentAccepted: boolean,
+    challengeToken: string,
+  ): Promise<{ message: string }> {
     const form = new FormData();
     form.append('consent_accepted', String(consentAccepted));
-    form.append('min_embeddings', '1');
-    files.forEach((f) => form.append('files', f, f.name));
+    form.append('challenge_token', challengeToken);
+    form.append('min_embeddings', '3');
+    files.forEach((f, idx) => form.append('files', f, `selfie_${idx}.jpg`));
     return request<{ message: string }>('/face-profile/upload', {
       method: 'POST',
       body: form,

@@ -76,11 +76,17 @@ def detect_and_embed(image_bytes: bytes) -> list[dict]:
                 emb_list = list(normed_emb)
 
             det_score = float(face.det_score) if hasattr(face, "det_score") else 1.0
+            kps_list = (
+                face.kps.astype(float).tolist()
+                if hasattr(face, "kps") and face.kps is not None
+                else None
+            )
 
             results.append({
                 "embedding": emb_list,
                 "bbox": [int(x1), int(y1), int(x2 - x1), int(y2 - y1)],
                 "det_score": det_score,
+                "kps": kps_list,
             })
 
         return results
